@@ -1,0 +1,296 @@
+/* Homepage Pixel-Faithful EYEFINITY Editorial Styles */
+
+.hero-band {
+  background: var(--bg-ivory);
+  border-bottom: 1px solid var(--border);
+  padding: 56px 0 68px;
+}
+
+.hero-grid {
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  gap: 48px;
+  align-items: center;
+}
+
+.hero-cta-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 28px 0 20px;
+}
+
+.hero-trust-row {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex-wrap: wrap;
+  margin-top: 34px;
+  padding-top: 22px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--ink-body);
+}
+
+.hero-trust-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 500;
+}
+
+.hero-media-frame {
+  position: relative;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg-stone);
+  aspect-ratio: 4 / 3.35;
+}
+
+.hero-media-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;
+}
+
+.hero-overlay-top {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(8px);
+  padding: 7px 12px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.hero-overlay-bottom {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  background: rgba(16, 24, 32, 0.86);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  padding: 12px 16px;
+  border-radius: 4px;
+  display: flex;
+  gap: 18px;
+  font-size: 11px;
+}
+
+.hero-overlay-bottom span {
+  display: block;
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  color: rgba(255, 255, 255, 0.62);
+  margin-bottom: 2px;
+}
+
+/* Curated Collections Cards */
+.collection-card {
+  position: relative;
+  border-radius: 6px;
+  overflow: hidden;
+  min-height: 360px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 22px;
+  color: #fff;
+  background: var(--bg-dark);
+  border: 1px solid var(--border);
+}
+
+.collection-card img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.6s ease;
+}
+
+.collection-card:hover img {
+  transform: scale(1.06);
+}
+
+.collection-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(16, 24, 32, 0.12) 0%, rgba(16, 24, 32, 0.86) 100%);
+}
+
+.collection-card-content {
+  position: relative;
+  z-index: 2;
+}
+
+.collection-card-badge {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 2;
+  background: rgba(16, 24, 32, 0.78);
+  backdrop-filter: blur(6px);
+  color: #fff;
+  padding: 5px 10px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}
+
+/* Shape Filter Cards */
+.shape-card {
+  background: var(--bg-white);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 26px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  transition: all var(--transition);
+}
+
+.shape-card:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-2px);
+}
+
+/* Virtual Try-On Split Promo */
+.tryon-promo-card {
+  position: relative;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg-dark);
+}
+
+.tryon-hud-top {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  right: 14px;
+  z-index: 4;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tryon-hud-pill {
+  background: rgba(16, 24, 32, 0.78);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.11em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tryon-hud-bottom {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 14px;
+  z-index: 4;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Sustainable Lens Replacement Dark Banner */
+.dark-banner-card {
+  background: var(--bg-dark);
+  color: #fff;
+  border-radius: 8px;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 1.1fr 0.9fr;
+  align-items: stretch;
+}
+
+.dark-banner-copy {
+  padding: 48px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.dark-banner-media {
+  position: relative;
+  min-height: 340px;
+}
+
+.dark-banner-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Pricing Package Card */
+.package-card {
+  background: var(--bg-white);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.package-spec-list {
+  list-style: none;
+  padding: 12px 0;
+  margin: 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-body);
+}
+
+/* Testimonial Card */
+.review-card {
+  background: var(--bg-white);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+@media (max-width: 960px) {
+  .hero-grid,
+  .dark-banner-card {
+    grid-template-columns: 1fr;
+  }
+  .dark-banner-copy {
+    padding: 32px 24px;
+  }
+  .hero-band {
+    padding: 36px 0 48px;
+  }
+  .step-label-text {
+    display: none;
+  }
+}

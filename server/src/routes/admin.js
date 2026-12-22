@@ -1,0 +1,869 @@
+import express from 'express';
+import { z } from 'zod';
+import { getDb, withTransaction } from '../db/database.js';
+import { requireAdmin } from '../middleware/auth.js';
+import {
+  productImageUpload,
+  savePublicProductImage,
+} from '../middleware/uploads.js';
+import { hydrateProducts } from './catalog.js';
+import { hydrateOrderById } from './orders.js';
+import { sanitizeText, slugify } from '../utils/security.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
+
+const router = express.Router();
+router.use(requireAdmin);
+
+// 1. Dashboard Overview KPIs & Analytics
+router.get(
+  '/dashboard',
+  asyncHandler(async (_req, res) => {
+    const db = getDb();
+    const [
+      orderStats,
+      customerStats,
+      productStats,
+      rxStats,
+      lrStats,
+      newsletterRow,
+      recentOrders,
+      recentMessages,
+      catalogByCategory,
+      catalogByShape,
+      orderStatusBreakdown,
+      paymentBreakdown,
+      dailyRows,
+    ] = await Promise.all([
+      db.get(
+        `SELECT COUNT(*) AS total_orders,
+                COALESCE(SUM(total_cad), 0) AS estimated_revenue_cad,
+                SUM(CASE WHEN order_status IN ('received_pending_payment', 'awaiting_prescription') THEN 1 ELSE 0 END) AS pending_orders
+         FROM orders`
+      ),
+      db.get("SELECT COUNT(*) AS total_customers FROM users WHERE role = 'customer'"),
+      db.get(
+        `SELECT COUNT(*) AS total_products,
+                SUM(CASE WHEN is_visible = 1 THEN 1 ELSE 0 END) AS visible_products,
+                SUM(CASE WHEN product_type = 'eyeglasses' THEN 1 ELSE 0 END) AS eyeglasses_count,
+                SUM(CASE WHEN product_type = 'sunglasses' THEN 1 ELSE 0 END) AS sunglasses_count
+         FROM products`
+      ),
+      db.get(
+        `SELECT COUNT(*) AS total_prescriptions,
+                SUM(CASE WHEN status IN ('pending_review', 'pending_upload') THEN 1 ELSE 0 END) AS pending_prescriptions
+         FROM prescriptions`
+      ),
+      db.get(
+        `SELECT COUNT(*) AS total_requests,
+                SUM(CASE WHEN status IN ('submitted', 'awaiting_frame', 'lab_inspection') THEN 1 ELSE 0 END) AS active_requests
+         FROM lens_replacement_requests`
+      ),
+      db.get('SELECT COUNT(*) AS count FROM newsletter_subscribers WHERE is_active = 1'),
+      db.all(
+        `SELECT id, order_number, customer_name, customer_email, total_cad, order_status, payment_status, prescription_status, created_at
+         FROM orders ORDER BY created_at DESC LIMIT 10`
+      ),
+      db.all('SELECT * FROM contact_messages ORDER BY created_at DESC LIMIT 6'),
+      db.all(
+        `SELECT c.name, COUNT(p.id) AS count, ROUND(COALESCE(AVG(p.price_cad), 0), 2) AS avg_price_cad
+         FROM categories c
+         LEFT JOIN products p ON p.category_id = c.id
+         GROUP BY c.id
+         ORDER BY count DESC, c.sort_order ASC`
+      ),
+      db.all(
+        `SELECT fs.name, COUNT(p.id) AS count
+         FROM frame_shapes fs
+         LEFT JOIN products p ON p.frame_shape_id = fs.id
+         GROUP BY fs.id
+         ORDER BY count DESC, fs.sort_order ASC`
+      ),
+      db.all(
+        `SELECT order_status AS status, COUNT(*) AS count, COALESCE(SUM(total_cad), 0) AS total_cad
+         FROM orders
+         GROUP BY order_status`
+      ),
+      db.all(
+        `SELECT payment_method AS method, COUNT(*) AS count, COALESCE(SUM(total_cad), 0) AS total_cad
+         FROM orders
+         GROUP BY payment_method`
+      ),
+      db.all(
+        `SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS orders, COALESCE(SUM(total_cad), 0) AS revenue_cad
+         FROM orders
+         WHERE created_at >= datetime('now', '-6 days')
+         GROUP BY substr(created_at, 1, 10)
+         ORDER BY day ASC`
+      ),
+    ]);
+
+    const dailyMap = new Map(dailyRows.map((r) => [r.day, r]));
+    const revenueSeries = [];
+    for (let i = 6; i >= 0; i--) {
+      const dt = new Date(Date.now() - i * 86400000);
+      const iso = dt.toISOString().slice(0, 10);
+      const label = dt.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' });
+      const match = dailyMap.get(iso);
+      revenueSeries.push({
+        day: iso,
+        label,
+        orders: Number(match?.orders || 0),
+        revenue_cad: Number(Number(match?.revenue_cad || 0).toFixed(2)),
+      });
+    }
+
+    res.json({
+      stats: {
+        ...orderStats,
+        ...customerStats,
+        ...productStats,
+        ...rxStats,
+        lens_replacements_total: lrStats.total_requests,
+        lens_replacements_active: lrStats.active_requests,
+        newsletter_subscribers: newsletterRow?.count || 0,
+      },
+      analytics: {
+        catalogByCategory,
+        catalogByShape,
+        orderStatusBreakdown,
+        paymentBreakdown,
+        revenueSeries,
+      },
+      recentOrders,
+      recentMessages,
+    });
+  })
+);
+
+// 2. Product Management CRUD + Image Upload
+router.get(
+  '/products',
+  asyncHandler(async (_req, res) => {
+    const db = getDb();
+    const rows = await db.all(
+      `SELECT p.*, c.name AS category_name, c.slug AS category_slug,
+              fs.name AS shape_name, fs.slug AS shape_slug
+       FROM products p
+       JOIN categories c ON c.id = p.category_id
+       LEFT JOIN frame_shapes fs ON fs.id = p.frame_shape_id
+       ORDER BY p.sort_order ASC, p.id DESC`
+    );
+    res.json({ products: await hydrateProducts(db, rows) });
+  })
+);
+
+const productSchema = z.object({
+  sku: z.string().min(2).max(60),
+  name: z.string().min(2).max(160),
+  slug: z.string().max(180).optional(),
+  category_id: z.number().int().positive(),
+  frame_shape_id: z.number().int().positive().nullable().optional(),
+  product_type: z
+    .enum(['eyeglasses', 'sunglasses', 'accessory', 'lens_package'])
+    .default('eyeglasses'),
+  subtitle: z.string().max(200).optional().default(''),
+  description: z.string().max(2000).optional().default(''),
+  material: z.string().max(120).optional().default(''),
+  price_cad: z.number().min(0),
+  badge: z.string().max(40).optional().default(''),
+  lens_width_mm: z.number().int().nullable().optional(),
+  bridge_width_mm: z.number().int().nullable().optional(),
+  temple_length_mm: z.number().int().nullable().optional(),
+  frame_width_mm: z.number().int().nullable().optional(),
+  measurement_code: z.string().max(40).optional().default(''),
+  fit_category: z.string().max(40).optional().default('Medium'),
+  is_featured: z.boolean().optional().default(false),
+  is_visible: z.boolean().optional().default(true),
+  is_placeholder: z.boolean().optional().default(true),
+  tryon_supported: z.boolean().optional().default(false),
+  tryon_style_key: z.string().max(40).optional().default('rectangle'),
+  tryon_color_hex: z.string().max(20).optional().default('#1A1A1A'),
+  primary_image_url: z.string().max(400).optional(),
+  variants: z
+    .array(
+      z.object({
+        color_name: z.string().min(1).max(60),
+        color_hex: z.string().min(4).max(20),
+        sku_suffix: z.string().max(20).optional().default(''),
+        is_default: z.boolean().optional().default(false),
+      })
+    )
+    .optional(),
+});
+
+router.post(
+  '/products',
+  asyncHandler(async (req, res) => {
+    const parsed = productSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res
+        .status(400)
+        .json({ error: parsed.error.issues[0]?.message || 'Invalid product payload.' });
+    }
+    const d = parsed.data;
+    const slug = d.slug ? slugify(d.slug) : slugify(d.name);
+    const measurementCode =
+      d.measurement_code ||
+      (d.lens_width_mm && d.bridge_width_mm && d.temple_length_mm
+        ? `${d.lens_width_mm} □ ${d.bridge_width_mm} - ${d.temple_length_mm}`
+        : '');
+
+    try {
+      const product = await withTransaction(async (tx) => {
+        const info = await tx.run(
+          `INSERT INTO products (
+            sku, name, slug, category_id, frame_shape_id, product_type, subtitle, description,
+            material, price_cad, badge, lens_width_mm, bridge_width_mm, temple_length_mm,
+            frame_width_mm, measurement_code, fit_category, is_featured, is_visible,
+            is_placeholder, tryon_supported, tryon_style_key, tryon_color_hex
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          sanitizeText(d.sku, 60),
+          sanitizeText(d.name, 160),
+          slug,
+          d.category_id,
+          d.frame_shape_id ?? null,
+          d.product_type,
+          sanitizeText(d.subtitle, 200),
+          sanitizeText(d.description, 2000),
+          sanitizeText(d.material, 120),
+          d.price_cad,
+          sanitizeText(d.badge, 40),
+          d.lens_width_mm ?? null,
+          d.bridge_width_mm ?? null,
+          d.temple_length_mm ?? null,
+          d.frame_width_mm ?? null,
+          measurementCode,
+          sanitizeText(d.fit_category, 40),
+          d.is_featured ? 1 : 0,
+          d.is_visible ? 1 : 0,
+          d.is_placeholder ? 1 : 0,
+          d.tryon_supported ? 1 : 0,
+          sanitizeText(d.tryon_style_key, 40),
+          sanitizeText(d.tryon_color_hex, 20)
+        );
+        const pid = Number(info.lastInsertRowid);
+
+        if (d.primary_image_url) {
+          await tx.run(
+            'INSERT INTO product_images (product_id, image_url, alt_text, is_primary, sort_order) VALUES (?, ?, ?, 1, 0)',
+            pid,
+            d.primary_image_url,
+            d.name
+          );
+        }
+
+        const vars = d.variants?.length
+          ? d.variants
+          : [
+              {
+                color_name: 'Matte Black',
+                color_hex: d.tryon_color_hex || '#1A1A1A',
+                sku_suffix: 'BLK',
+                is_default: true,
+              },
+            ];
+        for (const v of vars) {
+          await tx.run(
+            'INSERT INTO product_variants (product_id, color_name, color_hex, sku_suffix, is_default) VALUES (?, ?, ?, ?, ?)',
+            pid,
+            sanitizeText(v.color_name, 60),
+            v.color_hex,
+            sanitizeText(v.sku_suffix, 20),
+            v.is_default ? 1 : 0
+          );
+        }
+
+        const row = await tx.get(
+          `SELECT p.*, c.name AS category_name, c.slug AS category_slug,
+                  fs.name AS shape_name, fs.slug AS shape_slug
+           FROM products p
+           JOIN categories c ON c.id = p.category_id
+           LEFT JOIN frame_shapes fs ON fs.id = p.frame_shape_id
+           WHERE p.id = ?`,
+          pid
+        );
+        return (await hydrateProducts(tx, [row]))[0];
+      });
+      res.status(201).json({ product });
+    } catch (err) {
+      res
+        .status(400)
+        .json({ error: err.message || 'Could not create product (check unique SKU/slug).' });
+    }
+  })
+);
+
+router.put(
+  '/products/:id',
+  asyncHandler(async (req, res) => {
+    const pid = Number(req.params.id);
+    const parsed = productSchema.partial().safeParse(req.body);
+    if (!parsed.success) {
+      return res
+        .status(400)
+        .json({ error: parsed.error.issues[0]?.message || 'Invalid update payload.' });
+    }
+    const db = getDb();
+    const existing = await db.get('SELECT * FROM products WHERE id = ?', pid);
+    if (!existing) return res.status(404).json({ error: 'Product not found.' });
+
+    const d = parsed.data;
+    const measurementCode =
+      d.measurement_code !== undefined
+        ? d.measurement_code
+        : d.lens_width_mm && d.bridge_width_mm && d.temple_length_mm
+        ? `${d.lens_width_mm} □ ${d.bridge_width_mm} - ${d.temple_length_mm}`
+        : existing.measurement_code;
+
+    await db.run(
+      `UPDATE products SET
+        sku = ?, name = ?, slug = ?, category_id = ?, frame_shape_id = ?, product_type = ?,
+        subtitle = ?, description = ?, material = ?, price_cad = ?, badge = ?,
+        lens_width_mm = ?, bridge_width_mm = ?, temple_length_mm = ?, frame_width_mm = ?,
+        measurement_code = ?, fit_category = ?, is_featured = ?, is_visible = ?,
+        is_placeholder = ?, tryon_supported = ?, tryon_style_key = ?, tryon_color_hex = ?,
+        updated_at = datetime('now')
+       WHERE id = ?`,
+      d.sku ?? existing.sku,
+      d.name ?? existing.name,
+      d.slug ? slugify(d.slug) : existing.slug,
+      d.category_id ?? existing.category_id,
+      d.frame_shape_id !== undefined ? d.frame_shape_id : existing.frame_shape_id,
+      d.product_type ?? existing.product_type,
+      d.subtitle ?? existing.subtitle,
+      d.description ?? existing.description,
+      d.material ?? existing.material,
+      d.price_cad ?? existing.price_cad,
+      d.badge ?? existing.badge,
+      d.lens_width_mm !== undefined ? d.lens_width_mm : existing.lens_width_mm,
+      d.bridge_width_mm !== undefined ? d.bridge_width_mm : existing.bridge_width_mm,
+      d.temple_length_mm !== undefined ? d.temple_length_mm : existing.temple_length_mm,
+      d.frame_width_mm !== undefined ? d.frame_width_mm : existing.frame_width_mm,
+      measurementCode,
+      d.fit_category ?? existing.fit_category,
+      d.is_featured !== undefined ? (d.is_featured ? 1 : 0) : existing.is_featured,
+      d.is_visible !== undefined ? (d.is_visible ? 1 : 0) : existing.is_visible,
+      d.is_placeholder !== undefined ? (d.is_placeholder ? 1 : 0) : existing.is_placeholder,
+      d.tryon_supported !== undefined ? (d.tryon_supported ? 1 : 0) : existing.tryon_supported,
+      d.tryon_style_key ?? existing.tryon_style_key,
+      d.tryon_color_hex ?? existing.tryon_color_hex,
+      pid
+    );
+
+    if (d.primary_image_url) {
+      await db.run('UPDATE product_images SET is_primary = 0 WHERE product_id = ?', pid);
+      const existingImg = await db.get(
+        'SELECT id FROM product_images WHERE product_id = ? AND image_url = ?',
+        pid,
+        d.primary_image_url
+      );
+      if (existingImg) {
+        await db.run('UPDATE product_images SET is_primary = 1 WHERE id = ?', existingImg.id);
+      } else {
+        await db.run(
+          'INSERT INTO product_images (product_id, image_url, alt_text, is_primary, sort_order) VALUES (?, ?, ?, 1, 0)',
+          pid,
+          d.primary_image_url,
+          d.name || existing.name
+        );
+      }
+    }
+
+    if (Array.isArray(d.variants) && d.variants.length > 0) {
+      await db.run('DELETE FROM product_variants WHERE product_id = ?', pid);
+      for (let idx = 0; idx < d.variants.length; idx++) {
+        const v = d.variants[idx];
+        await db.run(
+          'INSERT INTO product_variants (product_id, color_name, color_hex, sku_suffix, is_default) VALUES (?, ?, ?, ?, ?)',
+          pid,
+          sanitizeText(v.color_name, 60),
+          v.color_hex,
+          sanitizeText(v.sku_suffix || `V${idx + 1}`, 20),
+          v.is_default || idx === 0 ? 1 : 0
+        );
+      }
+    }
+
+    const row = await db.get(
+      `SELECT p.*, c.name AS category_name, c.slug AS category_slug,
+              fs.name AS shape_name, fs.slug AS shape_slug
+       FROM products p
+       JOIN categories c ON c.id = p.category_id
+       LEFT JOIN frame_shapes fs ON fs.id = p.frame_shape_id
+       WHERE p.id = ?`,
+      pid
+    );
+    res.json({ product: (await hydrateProducts(db, [row]))[0] });
+  })
+);
+
+router.delete(
+  '/products/:id',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const resDel = await db.run('DELETE FROM products WHERE id = ?', Number(req.params.id));
+    if (!resDel.changes) return res.status(404).json({ error: 'Product not found.' });
+    res.json({ deleted: true });
+  })
+);
+
+router.post(
+  '/products/:id/images',
+  productImageUpload.single('image'),
+  asyncHandler(async (req, res) => {
+    try {
+      const pid = Number(req.params.id);
+      const db = getDb();
+      const product = await db.get('SELECT id, name FROM products WHERE id = ?', pid);
+      if (!product) return res.status(404).json({ error: 'Product not found.' });
+
+      const saved = await savePublicProductImage(req.file);
+      const isPrimary = req.body?.is_primary !== 'false';
+      if (isPrimary) {
+        await db.run('UPDATE product_images SET is_primary = 0 WHERE product_id = ?', pid);
+      }
+      const info = await db.run(
+        'INSERT INTO product_images (product_id, image_url, alt_text, is_primary, sort_order) VALUES (?, ?, ?, ?, 0)',
+        pid,
+        saved.publicUrl,
+        sanitizeText(req.body?.alt_text || product.name, 160),
+        isPrimary ? 1 : 0
+      );
+
+      res.status(201).json({
+        image: await db.get('SELECT * FROM product_images WHERE id = ?', info.lastInsertRowid),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Image upload failed.' });
+    }
+  })
+);
+
+router.post(
+  '/upload-image',
+  productImageUpload.single('image'),
+  asyncHandler(async (req, res) => {
+    try {
+      const saved = await savePublicProductImage(req.file);
+      res.status(201).json({
+        image_url: saved.publicUrl,
+        filename: saved.filename,
+        mime_type: saved.mimeType,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Image upload failed.' });
+    }
+  })
+);
+
+// 3. Categories, Shapes & Lens Pricing Management
+router.put(
+  '/categories/:id',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = await db.get('SELECT * FROM categories WHERE id = ?', id);
+    if (!existing) return res.status(404).json({ error: 'Category not found.' });
+    await db.run(
+      `UPDATE categories SET name = ?, description = ?, badge_text = ?, starting_price_cad = ?, image_url = ?, updated_at = datetime('now') WHERE id = ?`,
+      sanitizeText(req.body?.name ?? existing.name, 100),
+      sanitizeText(req.body?.description ?? existing.description, 400),
+      sanitizeText(req.body?.badge_text ?? existing.badge_text, 40),
+      req.body?.starting_price_cad !== undefined
+        ? Number(req.body.starting_price_cad)
+        : existing.starting_price_cad,
+      req.body?.image_url !== undefined ? sanitizeText(req.body.image_url, 400) : existing.image_url,
+      id
+    );
+    res.json({ category: await db.get('SELECT * FROM categories WHERE id = ?', id) });
+  })
+);
+
+router.put(
+  '/lens-types/:id',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = await db.get('SELECT * FROM lens_types WHERE id = ?', id);
+    if (!existing) return res.status(404).json({ error: 'Lens type not found.' });
+    await db.run(
+      `UPDATE lens_types SET name = ?, short_description = ?, starting_price_cad = ?, updated_at = datetime('now') WHERE id = ?`,
+      sanitizeText(req.body?.name ?? existing.name, 100),
+      sanitizeText(req.body?.short_description ?? existing.short_description, 400),
+      req.body?.starting_price_cad !== undefined
+        ? Number(req.body.starting_price_cad)
+        : existing.starting_price_cad,
+      id
+    );
+    res.json({ lensType: await db.get('SELECT * FROM lens_types WHERE id = ?', id) });
+  })
+);
+
+router.put(
+  '/lens-coatings/:id',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = await db.get('SELECT * FROM lens_coatings WHERE id = ?', id);
+    if (!existing) return res.status(404).json({ error: 'Lens coating not found.' });
+    const price = req.body?.price_cad !== undefined ? Number(req.body.price_cad) : existing.price_cad;
+    await db.run(
+      `UPDATE lens_coatings SET name = ?, description = ?, price_cad = ?, price_label = ?, is_included_free = ?, updated_at = datetime('now') WHERE id = ?`,
+      sanitizeText(req.body?.name ?? existing.name, 100),
+      sanitizeText(req.body?.description ?? existing.description, 400),
+      price,
+      sanitizeText(
+        req.body?.price_label ?? (price === 0 ? 'INCLUDED FREE' : `+C$ ${price.toFixed(2)}`),
+        40
+      ),
+      price === 0 ? 1 : 0,
+      id
+    );
+    res.json({ lensCoating: await db.get('SELECT * FROM lens_coatings WHERE id = ?', id) });
+  })
+);
+
+// 4. Orders Management
+router.get(
+  '/orders',
+  asyncHandler(async (_req, res) => {
+    const db = getDb();
+    const ids = await db.all('SELECT id FROM orders ORDER BY created_at DESC');
+    const orders = await Promise.all(ids.map((r) => hydrateOrderById(db, r.id)));
+    res.json({ orders });
+  })
+);
+
+router.patch(
+  '/orders/:id',
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      order_status: z
+        .enum([
+          'received_pending_payment',
+          'awaiting_prescription',
+          'in_optical_lab',
+          'quality_inspection',
+          'shipped',
+          'delivered',
+          'cancelled',
+        ])
+        .optional(),
+      payment_status: z
+        .enum(['pending_gateway_configuration', 'unpaid', 'authorized', 'paid', 'refunded'])
+        .optional(),
+      prescription_status: z.string().max(60).optional(),
+      admin_notes: z.string().max(1000).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid order update values.' });
+    }
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = await db.get('SELECT * FROM orders WHERE id = ?', id);
+    if (!existing) return res.status(404).json({ error: 'Order not found.' });
+
+    const d = parsed.data;
+    await db.run(
+      `UPDATE orders SET
+        order_status = ?, payment_status = ?, prescription_status = ?, admin_notes = ?,
+        updated_at = datetime('now')
+       WHERE id = ?`,
+      d.order_status ?? existing.order_status,
+      d.payment_status ?? existing.payment_status,
+      d.prescription_status ?? existing.prescription_status,
+      d.admin_notes !== undefined ? sanitizeText(d.admin_notes, 1000) : existing.admin_notes,
+      id
+    );
+    res.json({ order: await hydrateOrderById(db, id) });
+  })
+);
+
+// 5. Prescriptions Review Queue
+router.get(
+  '/prescriptions',
+  asyncHandler(async (_req, res) => {
+    const db = getDb();
+    const rows = await db.all(
+      `SELECT rx.id, rx.user_id, rx.session_token, rx.submission_method, rx.status, rx.patient_name,
+              rx.od_sph, rx.od_cyl, rx.od_axis, rx.od_add, rx.os_sph, rx.os_cyl, rx.os_axis, rx.os_add,
+              rx.pd_single, rx.pd_right, rx.pd_left, rx.prescription_date, rx.notes,
+              rx.stored_filename, rx.original_filename, rx.mime_type, rx.file_size_bytes,
+              rx.reviewed_by_admin_id, rx.review_notes, rx.created_at, rx.updated_at,
+              u.email AS customer_email
+       FROM prescriptions rx
+       LEFT JOIN users u ON u.id = rx.user_id
+       ORDER BY rx.created_at DESC`
+    );
+    const prescriptions = rows.map((r) => {
+      const hasFile = Boolean(r.stored_filename);
+      const copy = { ...r, has_file: hasFile };
+      delete copy.stored_filename;
+      return copy;
+    });
+    res.json({ prescriptions });
+  })
+);
+
+router.patch(
+  '/prescriptions/:id',
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      status: z.enum([
+        'pending_upload',
+        'pending_review',
+        'verified',
+        'clarification_needed',
+        'rejected',
+      ]),
+      review_notes: z.string().max(800).optional().default(''),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid prescription status update.' });
+    }
+    const db = getDb();
+    const adminRow = await db.get('SELECT id FROM admin_users WHERE user_id = ?', req.user.id);
+    await db.run(
+      `UPDATE prescriptions
+       SET status = ?, review_notes = ?, reviewed_by_admin_id = ?, updated_at = datetime('now')
+       WHERE id = ?`,
+      parsed.data.status,
+      sanitizeText(parsed.data.review_notes, 800),
+      adminRow?.id || null,
+      Number(req.params.id)
+    );
+    const updated = await db.get(
+      'SELECT * FROM prescriptions WHERE id = ?',
+      Number(req.params.id)
+    );
+    if (!updated) return res.status(404).json({ error: 'Prescription not found.' });
+    delete updated.stored_filename;
+    delete updated.file_data_base64;
+    res.json({ prescription: updated });
+  })
+);
+
+// 6. Lens Replacement Requests Queue
+router.get(
+  '/lens-replacements',
+  asyncHandler(async (_req, res) => {
+    const db = getDb();
+    const rows = await db.all(
+      `SELECT lr.*, rx.submission_method AS rx_method, rx.status AS rx_status, rx.original_filename AS rx_filename
+       FROM lens_replacement_requests lr
+       LEFT JOIN prescriptions rx ON rx.id = lr.prescription_id
+       ORDER BY lr.created_at DESC`
+    );
+    const requests = rows.map((r) => ({
+      ...r,
+      lens_coatings: JSON.parse(r.lens_coatings_json || '[]'),
+    }));
+    res.json({ requests });
+  })
+);
+
+router.patch(
+  '/lens-replacements/:id',
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      compatibility_status: z
+        .enum(['pending_lab_inspection', 'compatible', 'requires_optician_call', 'incompatible'])
+        .optional(),
+      status: z
+        .enum(['submitted', 'awaiting_frame', 'lab_inspection', 'in_production', 'completed', 'cancelled'])
+        .optional(),
+      admin_notes: z.string().max(1000).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid lens replacement update.' });
+    }
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = await db.get('SELECT * FROM lens_replacement_requests WHERE id = ?', id);
+    if (!existing) return res.status(404).json({ error: 'Lens replacement request not found.' });
+
+    const d = parsed.data;
+    await db.run(
+      `UPDATE lens_replacement_requests
+       SET compatibility_status = ?, status = ?, admin_notes = ?, updated_at = datetime('now')
+       WHERE id = ?`,
+      d.compatibility_status ?? existing.compatibility_status,
+      d.status ?? existing.status,
+      d.admin_notes !== undefined ? sanitizeText(d.admin_notes, 1000) : existing.admin_notes,
+      id
+    );
+    res.json({ request: await db.get('SELECT * FROM lens_replacement_requests WHERE id = ?', id) });
+  })
+);
+
+// 7. Customer Management
+router.get(
+  '/customers',
+  asyncHandler(async (_req, res) => {
+    const db = getDb();
+    const customers = await db.all(
+      `SELECT u.id AS user_id, u.email, u.created_at, u.is_active,
+              c.first_name, c.last_name, c.phone, c.preferred_pd,
+              COUNT(o.id) AS order_count,
+              COALESCE(SUM(o.total_cad), 0) AS lifetime_value_cad
+       FROM users u
+       LEFT JOIN customers c ON c.user_id = u.id
+       LEFT JOIN orders o ON o.user_id = u.id
+       WHERE u.role = 'customer'
+       GROUP BY u.id
+       ORDER BY u.created_at DESC`
+    );
+    res.json({ customers });
+  })
+);
+
+router.get(
+  '/customers/:userId',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const userId = Number(req.params.userId);
+    const customer = await db.get(
+      `SELECT u.id AS user_id, u.email, u.created_at, c.first_name, c.last_name, c.phone, c.preferred_pd
+       FROM users u LEFT JOIN customers c ON c.user_id = u.id
+       WHERE u.id = ? AND u.role = 'customer'`,
+      userId
+    );
+    if (!customer) return res.status(404).json({ error: 'Customer not found.' });
+    const [orderIds, addresses] = await Promise.all([
+      db.all('SELECT id FROM orders WHERE user_id = ? ORDER BY created_at DESC', userId),
+      db.all('SELECT * FROM addresses WHERE user_id = ? ORDER BY is_default DESC', userId),
+    ]);
+    const orders = await Promise.all(orderIds.map((r) => hydrateOrderById(db, r.id)));
+    res.json({ customer, orders, addresses });
+  })
+);
+
+// 8. Homepage CMS Management
+router.get(
+  '/homepage-sections',
+  asyncHandler(async (_req, res) => {
+    const db = getDb();
+    const sections = (
+      await db.all('SELECT * FROM homepage_sections ORDER BY sort_order ASC')
+    ).map((s) => ({ ...s, content: JSON.parse(s.content_json || '{}') }));
+    res.json({ sections });
+  })
+);
+
+router.put(
+  '/homepage-sections/:sectionKey',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const key = req.params.sectionKey;
+    const existing = await db.get('SELECT * FROM homepage_sections WHERE section_key = ?', key);
+    if (!existing) return res.status(404).json({ error: 'Section not found.' });
+
+    const title = req.body?.title !== undefined ? sanitizeText(req.body.title, 200) : existing.title;
+    const eyebrow =
+      req.body?.eyebrow !== undefined ? sanitizeText(req.body.eyebrow, 160) : existing.eyebrow;
+    const subtitle =
+      req.body?.subtitle !== undefined ? sanitizeText(req.body.subtitle, 600) : existing.subtitle;
+    const isVisible =
+      req.body?.is_visible !== undefined ? (req.body.is_visible ? 1 : 0) : existing.is_visible;
+    const contentJson =
+      req.body?.content !== undefined ? JSON.stringify(req.body.content) : existing.content_json;
+
+    await db.run(
+      `UPDATE homepage_sections
+       SET title = ?, eyebrow = ?, subtitle = ?, content_json = ?, is_visible = ?, updated_at = datetime('now')
+       WHERE section_key = ?`,
+      title,
+      eyebrow,
+      subtitle,
+      contentJson,
+      isVisible,
+      key
+    );
+
+    const updated = await db.get('SELECT * FROM homepage_sections WHERE section_key = ?', key);
+    res.json({ section: { ...updated, content: JSON.parse(updated.content_json || '{}') } });
+  })
+);
+
+// 9. Store Settings
+router.get(
+  '/settings',
+  asyncHandler(async (_req, res) => {
+    const db = getDb();
+    const settings = await db.all(
+      'SELECT * FROM website_settings ORDER BY category ASC, setting_key ASC'
+    );
+    res.json({ settings });
+  })
+);
+
+router.put(
+  '/settings',
+  asyncHandler(async (req, res) => {
+    const updates = req.body?.settings;
+    if (!updates || typeof updates !== 'object') {
+      return res.status(400).json({ error: 'Settings object is required.' });
+    }
+    const db = getDb();
+    await withTransaction(async (tx) => {
+      for (const [key, val] of Object.entries(updates)) {
+        const cleanVal =
+          key === 'whatsapp_number'
+            ? String(val || '').replace(/\D/g, '').slice(0, 20)
+            : String(val ?? '').slice(0, 600);
+        await tx.run(
+          `INSERT INTO website_settings (setting_key, setting_value, updated_at)
+           VALUES (?, ?, datetime('now'))
+           ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = datetime('now')`,
+          key,
+          cleanVal
+        );
+      }
+    });
+    const settings = await db.all(
+      'SELECT * FROM website_settings ORDER BY category ASC, setting_key ASC'
+    );
+    res.json({ settings });
+  })
+);
+
+// 10. Contact Messages & Newsletter Subscribers
+router.get(
+  '/contact-messages',
+  asyncHandler(async (_req, res) => {
+    const db = getDb();
+    const messages = await db.all('SELECT * FROM contact_messages ORDER BY created_at DESC');
+    res.json({ messages });
+  })
+);
+
+router.patch(
+  '/contact-messages/:id',
+  asyncHandler(async (req, res) => {
+    const status = req.body?.status;
+    if (!['new', 'in_progress', 'resolved'].includes(status)) {
+      return res.status(400).json({ error: 'Invalid status.' });
+    }
+    const db = getDb();
+    await db.run(
+      "UPDATE contact_messages SET status = ?, updated_at = datetime('now') WHERE id = ?",
+      status,
+      Number(req.params.id)
+    );
+    res.json({ updated: true });
+  })
+);
+
+router.get(
+  '/newsletter-subscribers',
+  asyncHandler(async (_req, res) => {
+    const db = getDb();
+    const subscribers = await db.all('SELECT * FROM newsletter_subscribers ORDER BY created_at DESC');
+    res.json({ subscribers });
+  })
+);
+
+export default router;

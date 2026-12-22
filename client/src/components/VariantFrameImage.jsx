@@ -1,0 +1,386 @@
+import React, { useEffect, useState } from 'react';
+
+const recolorCache = new Map();
+
+// Normalized (x, y) seed coordinates inside the left & right lenses for studio sunglasses photos,
+// allowing pixel-exact BFS lens-interior masking so ONLY the frame changes color while the
+// polarized lenses retain their natural dark optical tint.
+const SUNGLASS_LENS_SEEDS = {
+  'frame-sol-sun.jpg': {
+    seeds: [
+      { x: 0.54, y: 0.57, rx: 0.12, ry: 0.22 },
+      { x: 0.72, y: 0.49, rx: 0.11, ry: 0.20 },
+    ],
+    colorTol: 48,
+    stepTol: 18,
+    maxLum: 175,
+  },
+  'frame-cove-sun.jpg': {
+    seeds: [
+      { x: 0.57, y: 0.59, rx: 0.10, ry: 0.21 },
+      { x: 0.785, y: 0.50, rx: 0.095, ry: 0.19 },
+    ],
+    colorTol: 28,
+    stepTol: 11,
+    maxLum: 158,
+    strictGlass: true,
+  },
+  'frame-solstice-sun.jpg': {
+    seeds: [
+      { x: 0.59, y: 0.59, rx: 0.12, ry: 0.23 },
+      { x: 0.80, y: 0.47, rx: 0.11, ry: 0.21 },
+    ],
+    colorTol: 46,
+    stepTol: 18,
+    maxLum: 170,
+  },
+  'frame-crest-sun.jpg': {
+    seeds: [
+      { x: 0.58, y: 0.58, rx: 0.115, ry: 0.21 },
+      { x: 0.795, y: 0.47, rx: 0.11, ry: 0.20 },
+    ],
+    colorTol: 52,
+    stepTol: 20,
+    maxLum: 175,
+    maxRedBlueDiff: 22,
+  },
+};
+
+function hexToRgb01(hex) {
+  const clean = String(hex || '#1A1A1A').replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  const num = parseInt(full, 16);
+  return {
+    r: ((num >> 16) & 255) / 255,
+    g: ((num >> 8) & 255) / 255,
+    b: (num & 255) / 255,
+  };
+}
+
+function smoothstep(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Builds a pixel-exact lens interior mask using edge-aware BFS flood-fill from lens centers.
+ * Stops precisely at the inner rim of the sunglass frame so lenses keep their original polarized tint.
+ */
+function buildLensProtectionMask(data, w, h, src) {
+  const filename = String(src || '').split('/').pop()?.split('?')[0] || '';
+  const cfg = SUNGLASS_LENS_SEEDS[filename];
+  if (!cfg) return null;
+
+  const mask = new Uint8Array(w * h); // 0 = frame/bg, 1 = protected lens interior
+  const queue = new Int32Array(w * h);
+
+  for (const seed of cfg.seeds) {
+    const sx = Math.max(0, Math.min(w - 1, Math.round(seed.x * w)));
+    const sy = Math.max(0, Math.min(h - 1, Math.round(seed.y * h)));
+    const startIdx = sy * w + sx;
+    if (mask[startIdx]) continue;
+
+    // Average a small 5x5 patch around the seed for stable lens reference color
+    let sr = 0;
+    let sg = 0;
+    let sb = 0;
+    let cnt = 0;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const px = Math.max(0, Math.min(w - 1, sx + dx));
+        const py = Math.max(0, Math.min(h - 1, sy + dy));
+        const pi = (py * w + px) * 4;
+        sr += data[pi];
+        sg += data[pi + 1];
+        sb += data[pi + 2];
+        cnt++;
+      }
+    }
+    sr /= cnt;
+    sg /= cnt;
+    sb /= cnt;
+
+    let head = 0;
+    let tail = 0;
+    mask[startIdx] = 1;
+    queue[tail++] = startIdx;
+
+    // Elliptical bounding clamp prevents BFS from ever bleeding into outer frame/temples
+    const rxPx = Math.max(8, seed.rx * w);
+    const ryPx = Math.max(8, seed.ry * h);
+
+    while (head < tail) {
+      const cur = queue[head++];
+      const cx = cur % w;
+      const cy = (cur - cx) / w;
+      const cOff = cur * 4;
+      const cr = data[cOff];
+      const cg = data[cOff + 1];
+      const cb = data[cOff + 2];
+
+      const neighbors = [
+        [cx - 1, cy],
+        [cx + 1, cy],
+        [cx, cy - 1],
+        [cx, cy + 1],
+      ];
+
+      for (const [qx, qy] of neighbors) {
+        if (qx < 0 || qx >= w || qy < 0 || qy >= h) continue;
+        const edx = (qx - sx) / rxPx;
+        const edy = (qy - sy) / ryPx;
+        if (edx * edx + edy * edy > 1.0) continue;
+        const nIdx = qy * w + qx;
+        if (mask[nIdx]) continue;
+
+        const nOff = nIdx * 4;
+        const nr = data[nOff];
+        const ng = data[nOff + 1];
+        const nb = data[nOff + 2];
+        const nLum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
+
+        // Never spill into pure white background
+        if (nLum > cfg.maxLum) continue;
+
+        // Optional neutral-lens guard (e.g., grey polarized lenses inside warm brown frame)
+        if (cfg.maxRedBlueDiff && Math.abs(nr - nb) > cfg.maxRedBlueDiff) continue;
+
+        // Local gradient edge check (stops cleanly at the frame rim edge)
+        const stepDist = Math.abs(nr - cr) + Math.abs(ng - cg) + Math.abs(nb - cb);
+        if (stepDist > cfg.stepTol * 3) continue;
+
+        // Distance from seed lens color
+        const seedDist = Math.hypot(nr - sr, ng - sg, nb - sb);
+        const isGlassHighlight =
+          !cfg.strictGlass &&
+          nLum > 60 &&
+          nLum < cfg.maxLum &&
+          Math.abs(nr - sr) < 56 &&
+          Math.abs(ng - sg) < 56 &&
+          Math.abs(nb - sb) < 56 &&
+          stepDist < cfg.stepTol * 2;
+
+        if (seedDist <= cfg.colorTol || isGlassHighlight) {
+          mask[nIdx] = 1;
+          queue[tail++] = nIdx;
+        }
+      }
+    }
+  }
+
+  // Dilate lens mask by 1px to eliminate any colored halo at the inner lens bevel
+  const dilated = new Uint8Array(mask);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const idx = y * w + x;
+      if (mask[idx]) continue;
+      if (mask[idx - 1] || mask[idx + 1] || mask[idx - w] || mask[idx + w]) {
+        dilated[idx] = 2; // 50% feathered boundary pixel
+      }
+    }
+  }
+
+  return dilated;
+}
+
+/**
+ * Recolors white-background studio eyewear photographs to match the selected variant hex color
+ * while keeping the studio background, clear optical lenses, and polarized sunglass lenses untouched.
+ */
+function generateVariantDataUrl(src, colorHex) {
+  return new Promise((resolve) => {
+    const cacheKey = `${src}|${colorHex.toLowerCase()}|v3`;
+    if (recolorCache.has(cacheKey)) {
+      resolve({ url: recolorCache.get(cacheKey), isStudio: true });
+      return;
+    }
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth;
+        const h = img.naturalHeight;
+        if (!w || !h) {
+          resolve({ url: src, isStudio: false });
+          return;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0);
+
+        const imageData = ctx.getImageData(0, 0, w, h);
+        const data = imageData.data;
+
+        // Check corner pixels to verify white studio background
+        const sampleCoords = [
+          [2, 2],
+          [w - 3, 2],
+          [2, h - 3],
+          [w - 3, h - 3],
+          [Math.floor(w / 2), 2],
+        ];
+        let cornerLumSum = 0;
+        for (const [sx, sy] of sampleCoords) {
+          const idx = (sy * w + sx) * 4;
+          cornerLumSum += (0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2]) / 255;
+        }
+        const avgCornerLum = cornerLumSum / sampleCoords.length;
+
+        if (avgCornerLum < 0.84) {
+          resolve({ url: src, isStudio: false });
+          return;
+        }
+
+        // Build sunglass lens protection mask (null for clear optical frames)
+        const lensMask = buildLensProtectionMask(data, w, h, src);
+
+        // Measure dynamic luminance range of the frame pixels (excluding white bg & protected lenses)
+        let minLum = 0.85;
+        let maxFrameLum = 0.1;
+        for (let p = 0; p < w * h; p += 4) {
+          if (lensMask && lensMask[p] === 1) continue;
+          const i = p * 4;
+          const lum = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255;
+          if (lum < 0.82) {
+            if (lum < minLum) minLum = lum;
+            if (lum > maxFrameLum) maxFrameLum = lum;
+          }
+        }
+        const span = Math.max(0.18, Math.min(0.72, maxFrameLum - minLum));
+        const target = hexToRgb01(colorHex);
+
+        for (let p = 0; p < w * h; p++) {
+          const lensFlag = lensMask ? lensMask[p] : 0;
+          if (lensFlag === 1) continue; // Keep polarized sunglass lenses 100% original!
+
+          const i = p * 4;
+          const r = data[i] / 255;
+          const g = data[i + 1] / 255;
+          const b = data[i + 2] / 255;
+
+          const maxC = Math.max(r, g, b);
+          const minC = Math.min(r, g, b);
+          const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+          // Keep pure white background & clear optical lenses untouched
+          if (lum >= 0.935) continue;
+
+          let mask = 1 - smoothstep(0.79, 0.935, lum);
+          if (lum > 0.82 && sat < 0.08) {
+            mask *= 0.25;
+          }
+          if (lensFlag === 2) {
+            mask *= 0.35; // Soft anti-aliased transition at inner lens edge
+          }
+          if (mask <= 0.01) continue;
+
+          const t = Math.max(0, Math.min(1, (lum - minLum) / span));
+          const shade = 0.52 + 0.85 * t;
+          const specular = t > 0.78 ? (t - 0.78) * 1.65 : 0;
+
+          const nr = Math.min(1, target.r * shade + specular);
+          const ng = Math.min(1, target.g * shade + specular);
+          const nb = Math.min(1, target.b * shade + specular);
+
+          data[i] = Math.round((r * (1 - mask) + nr * mask) * 255);
+          data[i + 1] = Math.round((g * (1 - mask) + ng * mask) * 255);
+          data[i + 2] = Math.round((b * (1 - mask) + nb * mask) * 255);
+        }
+
+        ctx.putImageData(imageData, 0, 0);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+        recolorCache.set(cacheKey, dataUrl);
+        resolve({ url: dataUrl, isStudio: true });
+      } catch {
+        resolve({ url: src, isStudio: false });
+      }
+    };
+    img.onerror = () => resolve({ url: src, isStudio: false });
+    img.src = src;
+  });
+}
+
+export default function VariantFrameImage({
+  src,
+  variant = null,
+  alt = '',
+  style = {},
+  className = '',
+  loading = 'lazy',
+}) {
+  const [resolvedSrc, setResolvedSrc] = useState(variant?.image_url || src);
+  const [editorialTint, setEditorialTint] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (variant?.image_url) {
+      setResolvedSrc(variant.image_url);
+      setEditorialTint(null);
+      return;
+    }
+
+    if (!variant || variant.is_default || !variant.color_hex) {
+      setResolvedSrc(src);
+      setEditorialTint(null);
+      return;
+    }
+
+    generateVariantDataUrl(src, variant.color_hex).then(({ url, isStudio }) => {
+      if (cancelled) return;
+      if (isStudio) {
+        setResolvedSrc(url);
+        setEditorialTint(null);
+      } else {
+        setResolvedSrc(src);
+        setEditorialTint(variant.color_hex);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [src, variant?.id, variant?.image_url, variant?.color_hex, variant?.is_default]);
+
+  return (
+    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+      <img
+        src={resolvedSrc}
+        alt={alt}
+        loading={loading}
+        className={className}
+        style={{
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          transition: 'opacity 0.2s ease, transform 0.5s ease',
+          ...style,
+        }}
+      />
+      {editorialTint && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: editorialTint,
+            mixBlendMode: 'color',
+            opacity: 0.28,
+            pointerEvents: 'none',
+            transition: 'background-color 0.25s ease',
+          }}
+        />
+      )}
+    </div>
+  );
+}

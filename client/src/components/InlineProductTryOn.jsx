@@ -1,0 +1,651 @@
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { AlertCircle, Camera, CameraOff, Sparkles, Upload, X } from 'lucide-react';
+import {
+  computeFacePose,
+  drawTrackedEyewear,
+  preloadEyewearSprite,
+  smoothFacePose,
+} from '../utils/eyewearOverlay';
+import {
+  getSavedTryOnPhoto,
+  setSavedTryOnEnabled,
+  setSavedTryOnPhoto,
+} from '../utils/tryOnSessionStore';
+import VariantFrameImage from './VariantFrameImage';
+
+const LOCAL_WASM_ROOT = '/mediapipe/wasm';
+const CDN_WASM_ROOT = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
+const LOCAL_MODEL_URL = '/mediapipe/face_landmarker.task';
+const CDN_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+
+const InlineProductTryOn = forwardRef(function InlineProductTryOn(
+  { product, selectedVariant, onSelectVariant, activeImage, onSelectImage, supportsTryOn },
+  ref
+) {
+  const initialSaved = supportsTryOn ? getSavedTryOnPhoto() : null;
+
+  const [engineState, setEngineState] = useState(
+    initialSaved?.enabled ? 'photo_active' : 'idle'
+  ); // idle | loading_model | requesting_camera | active | photo_active | error
+  const [inputMode, setInputMode] = useState(initialSaved?.enabled ? 'photo' : 'camera'); // camera | photo
+  const [hasSavedPhoto, setHasSavedPhoto] = useState(Boolean(initialSaved));
+  const [statusNote, setStatusNote] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
+  const [telemetry, setTelemetry] = useState(
+    initialSaved?.telemetry || {
+      faceDetected: false,
+      estPdMm: 63.0,
+      fitTier: 'Medium',
+    }
+  );
+
+  const stageTopRef = useRef(null);
+  const videoRef = useRef(null);
+  const canvasRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const videoLandmarkerRef = useRef(null);
+  const imageLandmarkerRef = useRef(null);
+  const streamRef = useRef(null);
+  const rafRef = useRef(null);
+  const smoothPoseRef = useRef(null);
+  const lastHudUpdateRef = useRef(0);
+  const photoImgRef = useRef(initialSaved?.img || null);
+  const photoPoseRef = useRef(initialSaved?.pose || null);
+
+  const stateRef = useRef({});
+  stateRef.current = { product, selectedVariant };
+
+  const createFaceLandmarker = useCallback(async (runningMode) => {
+    const vision = await import('@mediapipe/tasks-vision');
+
+    let filesetResolver;
+    try {
+      filesetResolver = await vision.FilesetResolver.forVisionTasks(LOCAL_WASM_ROOT);
+    } catch {
+      filesetResolver = await vision.FilesetResolver.forVisionTasks(CDN_WASM_ROOT);
+    }
+
+    let modelUrl = LOCAL_MODEL_URL;
+    try {
+      const head = await fetch(LOCAL_MODEL_URL, { method: 'HEAD' });
+      if (!head.ok) modelUrl = CDN_MODEL_URL;
+    } catch {
+      modelUrl = CDN_MODEL_URL;
+    }
+
+    try {
+      return await vision.FaceLandmarker.createFromOptions(filesetResolver, {
+        baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
+        runningMode,
+        numFaces: 1,
+        minFaceDetectionConfidence: 0.45,
+        minFacePresenceConfidence: 0.45,
+        minTrackingConfidence: 0.45,
+      });
+    } catch {
+      return await vision.FaceLandmarker.createFromOptions(filesetResolver, {
+        baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
+        runningMode,
+        numFaces: 1,
+      });
+    }
+  }, []);
+
+  const stopCamera = useCallback(() => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    smoothPoseRef.current = null;
+  }, []);
+
+  // Switch back to studio product photo while KEEPING the saved selfie ready to resume in 1 click
+  const showProductPhotoView = useCallback(() => {
+    stopCamera();
+    setSavedTryOnEnabled(false);
+    setEngineState('idle');
+    setStatusNote('');
+    setErrorMessage('');
+  }, [stopCamera]);
+
+  const resumeSavedPhoto = useCallback(() => {
+    const saved = getSavedTryOnPhoto();
+    if (!saved?.img || !saved?.pose) return;
+    stopCamera();
+    setErrorMessage('');
+    setInputMode('photo');
+    photoImgRef.current = saved.img;
+    photoPoseRef.current = saved.pose;
+    setSavedTryOnEnabled(true);
+    setTelemetry(saved.telemetry);
+    setEngineState('photo_active');
+  }, [stopCamera]);
+
+  useEffect(() => {
+    return () => {
+      stopCamera();
+      try {
+        videoLandmarkerRef.current?.close?.();
+        imageLandmarkerRef.current?.close?.();
+      } catch {}
+    };
+  }, [stopCamera]);
+
+  const renderCanvasFrame = useCallback((sourceEl, vw, vh, pose, mirrored) => {
+    const canvas = canvasRef.current;
+    const { product: curProduct, selectedVariant: curVariant } = stateRef.current;
+    if (!canvas || !curProduct) return;
+
+    if (canvas.width !== vw || canvas.height !== vh) {
+      canvas.width = vw;
+      canvas.height = vh;
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.save();
+    if (mirrored) {
+      ctx.scale(-1, 1);
+      ctx.drawImage(sourceEl, -vw, 0, vw, vh);
+    } else {
+      ctx.drawImage(sourceEl, 0, 0, vw, vh);
+    }
+    ctx.restore();
+
+    if (pose) {
+      drawTrackedEyewear(ctx, pose, curProduct, {
+        variant: curVariant,
+        scaleAdjust: 1.0,
+        verticalOffsetPx: 0,
+        showLandmarks: false,
+      });
+    }
+  }, []);
+
+  // Re-render photo mode immediately whenever product, color variant, or saved photo mounts
+  useEffect(() => {
+    if (!product || !supportsTryOn) return undefined;
+    let cancelled = false;
+
+    const saved = getSavedTryOnPhoto();
+    if (engineState === 'photo_active' && saved?.img && saved?.pose) {
+      photoImgRef.current = saved.img;
+      photoPoseRef.current = saved.pose;
+    }
+
+    preloadEyewearSprite(product, selectedVariant)
+      .then(() => {
+        if (cancelled) return;
+        if (engineState === 'photo_active' && photoImgRef.current && photoPoseRef.current) {
+          const img = photoImgRef.current;
+          renderCanvasFrame(img, img.naturalWidth, img.naturalHeight, photoPoseRef.current, false);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [engineState, product, selectedVariant, supportsTryOn, renderCanvasFrame]);
+
+  const startTrackingLoop = useCallback(() => {
+    const loop = (now) => {
+      const video = videoRef.current;
+      const landmarker = videoLandmarkerRef.current;
+
+      if (!video || !landmarker || video.readyState < 2) {
+        rafRef.current = requestAnimationFrame(loop);
+        return;
+      }
+
+      const vw = video.videoWidth || 640;
+      const vh = video.videoHeight || 480;
+
+      let detectedPose = null;
+      try {
+        const result = landmarker.detectForVideo(video, now);
+        if (result?.faceLandmarks?.length > 0) {
+          detectedPose = computeFacePose(result.faceLandmarks[0], vw, vh, true);
+        }
+      } catch {
+        // Ignore single dropped video frame
+      }
+
+      smoothPoseRef.current = smoothFacePose(smoothPoseRef.current, detectedPose);
+      const pose = smoothPoseRef.current;
+
+      renderCanvasFrame(video, vw, vh, pose, true);
+
+      if (now - lastHudUpdateRef.current > 180) {
+        lastHudUpdateRef.current = now;
+        setTelemetry({
+          faceDetected: Boolean(pose),
+          estPdMm: pose?.estPdMm || 63.0,
+          fitTier: pose?.fitTier || 'Medium',
+        });
+      }
+
+      rafRef.current = requestAnimationFrame(loop);
+    };
+    rafRef.current = requestAnimationFrame(loop);
+  }, [renderCanvasFrame]);
+
+  const handleStartCamera = useCallback(async () => {
+    stopCamera();
+    setErrorMessage('');
+    setInputMode('camera');
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setEngineState('error');
+      setErrorMessage(
+        'Live camera requires HTTPS or localhost. Click "Upload Image" to try this frame on your photo.'
+      );
+      return;
+    }
+
+    try {
+      setEngineState('loading_model');
+      setStatusNote('Loading on-device AR face tracking...');
+      if (!videoLandmarkerRef.current) {
+        videoLandmarkerRef.current = await createFaceLandmarker('VIDEO');
+      }
+
+      setEngineState('requesting_camera');
+      setStatusNote('Waiting for camera permission...');
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 720 } },
+        audio: false,
+      });
+
+      streamRef.current = stream;
+      const video = videoRef.current;
+      if (video) {
+        video.srcObject = stream;
+        await new Promise((resolve) => {
+          video.onloadedmetadata = () => resolve();
+          setTimeout(resolve, 1200);
+        });
+        await video.play();
+      }
+      await preloadEyewearSprite(stateRef.current.product, stateRef.current.selectedVariant);
+      setStatusNote('');
+      setEngineState('active');
+      startTrackingLoop();
+    } catch (err) {
+      stopCamera();
+      setEngineState('error');
+      if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+        setErrorMessage(
+          'Camera permission was denied. Allow camera access or click "Upload Image" instead.'
+        );
+      } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+        setErrorMessage(
+          'No front camera detected on this device. Click "Upload Image" to try this frame on your photo.'
+        );
+      } else {
+        setErrorMessage(err.message || 'Unable to start live camera.');
+      }
+    }
+  }, [createFaceLandmarker, startTrackingLoop, stopCamera]);
+
+  const handleUploadImage = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    stopCamera();
+    setErrorMessage('');
+    setInputMode('photo');
+
+    try {
+      setEngineState('loading_model');
+      setStatusNote('Detecting face landmarks...');
+      if (!imageLandmarkerRef.current) {
+        imageLandmarkerRef.current = await createFaceLandmarker('IMAGE');
+      }
+
+      // Convert to persistent DataURL so it stays valid across all product pages
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Could not read the selected image.'));
+        reader.readAsDataURL(file);
+      });
+
+      const img = new Image();
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = () => reject(new Error('Could not decode the selected image.'));
+        img.src = dataUrl;
+      });
+
+      const result = imageLandmarkerRef.current.detect(img);
+      if (!result?.faceLandmarks?.length) {
+        throw new Error('No clear front-facing face detected. Please upload a clear front selfie.');
+      }
+
+      const pose = computeFacePose(
+        result.faceLandmarks[0],
+        img.naturalWidth,
+        img.naturalHeight,
+        false
+      );
+      const nextTelemetry = {
+        faceDetected: true,
+        estPdMm: pose.estPdMm,
+        fitTier: pose.fitTier,
+      };
+
+      photoImgRef.current = img;
+      photoPoseRef.current = pose;
+      setSavedTryOnPhoto({
+        dataUrl,
+        img,
+        pose,
+        telemetry: nextTelemetry,
+        enabled: true,
+      });
+      setHasSavedPhoto(true);
+      setTelemetry(nextTelemetry);
+
+      await preloadEyewearSprite(stateRef.current.product, stateRef.current.selectedVariant);
+      setStatusNote('');
+      setEngineState('photo_active');
+      requestAnimationFrame(() => {
+        renderCanvasFrame(img, img.naturalWidth, img.naturalHeight, pose, false);
+      });
+    } catch (err) {
+      setEngineState('error');
+      setErrorMessage(err.message || 'Could not apply virtual try-on to that photo.');
+    }
+  };
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      startCameraInline() {
+        stageTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const saved = getSavedTryOnPhoto();
+        if (saved?.img && saved?.pose && engineState !== 'photo_active') {
+          resumeSavedPhoto();
+        } else {
+          handleStartCamera();
+        }
+      },
+      focusTryOn() {
+        stageTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      },
+    }),
+    [engineState, handleStartCamera, resumeSavedPhoto]
+  );
+
+  const isStageLive = engineState === 'active' || engineState === 'photo_active';
+  const isBusy = engineState === 'loading_model' || engineState === 'requesting_camera';
+  const showingTryOnInMainBox = supportsTryOn && (isStageLive || isBusy);
+
+  return (
+    <div ref={stageTopRef}>
+      {/* Hidden video & file input */}
+      <video ref={videoRef} playsInline muted style={{ display: 'none' }} />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        style={{ display: 'none' }}
+        onChange={handleUploadImage}
+      />
+
+      {/* Slim, Immediately Visible Try-On Controls Bar DIRECTLY ABOVE the Main Product Image */}
+      {supportsTryOn && (
+        <div style={{ marginBottom: 10 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+            }}
+          >
+            {engineState === 'active' ? (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={showProductPhotoView}
+                style={{ flex: 1, minWidth: 150 }}
+              >
+                <CameraOff size={14} /> Stop Camera
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-accent btn-sm"
+                onClick={handleStartCamera}
+                disabled={isBusy}
+                style={{ flex: 1, minWidth: 150 }}
+              >
+                <Camera size={14} />
+                {engineState === 'requesting_camera'
+                  ? 'Opening...'
+                  : engineState === 'loading_model' && inputMode === 'camera'
+                  ? 'Loading...'
+                  : 'Enable Live Camera'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isBusy}
+              style={{ flex: 1, minWidth: 140 }}
+            >
+              <Upload size={14} />
+              {engineState === 'loading_model' && inputMode === 'photo'
+                ? 'Detecting...'
+                : engineState === 'photo_active'
+                ? 'Change Image'
+                : 'Upload Image'}
+            </button>
+
+            {isStageLive ? (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={showProductPhotoView}
+                title="View studio product photo"
+              >
+                Product Photo
+              </button>
+            ) : hasSavedPhoto ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={resumeSavedPhoto}
+                title="Resume try-on with your saved photo"
+              >
+                <Sparkles size={13} /> My Face
+              </button>
+            ) : null}
+          </div>
+
+          {errorMessage && (
+            <div
+              className="alert alert-error"
+              style={{
+                padding: '8px 10px',
+                fontSize: 12,
+                marginTop: 8,
+                marginBottom: 0,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <AlertCircle size={14} style={{ flexShrink: 0 }} />
+              <span>{errorMessage}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* MAIN 4/3 STAGE: Shows Product Image by default, OR Live Camera / Uploaded Photo Try-On directly in-place */}
+      <div
+        style={{
+          position: 'relative',
+          background: showingTryOnInMainBox ? '#0e151d' : 'var(--bg-card-img)',
+          border: showingTryOnInMainBox
+            ? '1px solid var(--border-strong)'
+            : '1px solid var(--border)',
+          borderRadius: 6,
+          overflow: 'hidden',
+          aspectRatio: '4 / 3',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        {!showingTryOnInMainBox && (
+          <VariantFrameImage
+            src={activeImage || product.primary_image}
+            variant={selectedVariant}
+            alt={`${product.name}${selectedVariant ? ` in ${selectedVariant.color_name}` : ''}`}
+            loading="eager"
+          />
+        )}
+
+        <canvas
+          ref={canvasRef}
+          style={{
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            display: isStageLive ? 'block' : 'none',
+          }}
+        />
+
+        {isBusy && (
+          <div style={{ textAlign: 'center', color: '#fff', padding: 20, fontSize: 13.5 }}>
+            <Camera
+              size={30}
+              style={{ margin: '0 auto 10px', color: '#5eead4', display: 'block' }}
+            />
+            {statusNote || 'Starting AR Virtual Try-On...'}
+          </div>
+        )}
+
+        {isStageLive && (
+          <>
+            <div
+              style={{
+                position: 'absolute',
+                top: 10,
+                left: 10,
+                right: 10,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              <span className="tryon-hud-pill" style={{ fontSize: 10.5 }}>
+                <span
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: telemetry.faceDetected ? '#2dd4bf' : '#f59e0b',
+                  }}
+                />
+                {inputMode === 'camera' ? 'LIVE CAMERA TRY-ON' : 'PHOTO TRY-ON'}
+              </span>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span className="tryon-hud-pill" style={{ fontSize: 10.5 }}>
+                  PD ~{telemetry.estPdMm}mm • {telemetry.fitTier.toUpperCase()}
+                </span>
+                <button
+                  type="button"
+                  onClick={showProductPhotoView}
+                  title="Switch to product photo"
+                  aria-label="View product photo"
+                  style={{
+                    width: 28,
+                    height: 28,
+                    borderRadius: '50%',
+                    border: '1px solid rgba(255,255,255,0.28)',
+                    background: 'rgba(14, 21, 29, 0.78)',
+                    color: '#fff',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+
+            <div style={{ position: 'absolute', left: 10, bottom: 10 }}>
+              <span className="tryon-hud-pill" style={{ fontSize: 10.5 }}>
+                {product?.name} — {selectedVariant?.color_name || 'Default'}
+              </span>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Product Thumbnails:
+          - While Try-On is ACTIVE: clicking thumbnail 1/2 switches that finish/style directly ON YOUR FACE (never erases your photo!)
+          - While viewing studio photos: clicking thumbnail switches the product image */}
+      {product.images?.length > 1 && (
+        <div style={{ display: 'flex', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
+          {product.images.map((img, idx) => {
+            const matchingVariant = product.variants?.[idx] || null;
+            const isSelectedThumb = showingTryOnInMainBox
+              ? Boolean(matchingVariant && selectedVariant?.id === matchingVariant.id)
+              : activeImage === img.image_url;
+            return (
+              <button
+                key={img.id}
+                type="button"
+                onClick={() => {
+                  onSelectImage?.(img.image_url);
+                  if (showingTryOnInMainBox && matchingVariant && onSelectVariant) {
+                    onSelectVariant(matchingVariant);
+                  }
+                }}
+                title={
+                  showingTryOnInMainBox && matchingVariant
+                    ? `Try ${matchingVariant.color_name} on your face`
+                    : img.alt_text || product.name
+                }
+                style={{
+                  width: 92,
+                  height: 68,
+                  padding: 0,
+                  borderRadius: 4,
+                  overflow: 'hidden',
+                  border: isSelectedThumb ? '2px solid var(--accent)' : '1px solid var(--border)',
+                }}
+              >
+                <img
+                  src={img.image_url}
+                  alt={img.alt_text || product.name}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                />
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+});
+
+export default InlineProductTryOn;
