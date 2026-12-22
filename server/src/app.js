@@ -180,12 +180,14 @@ export function createApp() {
     })
   );
 
-  // Auth, guest session, and CSRF middleware for API
+  // Public, cookie-free read-only catalog API (eligible for Vercel Edge CDN caching: X-Vercel-Cache: HIT)
+  app.use('/api/catalog', dbReadyMiddleware, catalogRoutes);
+
+  // Auth, guest session, and CSRF middleware for stateful/authenticated API routes
   app.use('/api', dbReadyMiddleware, ensureSessionToken, ensureCsrfCookie, attachAuth, verifyCsrf);
 
-  // Mount API routes
+  // Mount stateful API routes
   app.use('/api/auth', authRoutes);
-  app.use('/api/catalog', catalogRoutes);
   app.use('/api/prescriptions', prescriptionRoutes);
   app.use('/api/cart', cartRoutes);
   app.use('/api/wishlist', wishlistRoutes);

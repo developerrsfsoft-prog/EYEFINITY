@@ -3,10 +3,12 @@ import { getDb } from '../db/database.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
 const router = express.Router();
-const PUBLIC_CACHE = 'public, s-maxage=60, stale-while-revalidate=300';
+const PUBLIC_CACHE = 'public, max-age=30, s-maxage=120, stale-while-revalidate=600';
 
 function setPublicCache(res) {
   res.set('Cache-Control', PUBLIC_CACHE);
+  res.set('CDN-Cache-Control', 'public, s-maxage=120, stale-while-revalidate=600');
+  res.set('Vercel-CDN-Cache-Control', 'public, s-maxage=120, stale-while-revalidate=600');
 }
 
 export async function hydrateProducts(db, rows) {
