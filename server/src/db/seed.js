@@ -7,8 +7,23 @@ import { config } from '../config.js';
 import { hashPassword } from '../utils/security.js';
 
 export async function seedDatabase() {
-  await runMigrations();
   const db = getDb();
+
+  // Serverless cold-start ultra-fast path: 1 single query when Turso is already seeded
+  if (config.isVercel) {
+    try {
+      const fastCheck = await db.get(
+        "SELECT COUNT(*) AS c FROM products WHERE is_visible = 1 AND product_type = 'eyeglasses'"
+      );
+      if (fastCheck?.c >= 70) {
+        return;
+      }
+    } catch {
+      // Schema not ready yet — fall through to migrations & seeding
+    }
+  }
+
+  await runMigrations();
 
   // Fast-path check for already-seeded Eyeglasses-only Turso database
   const [adminRow, mensCat, visibleProds, secRow, setRow] = await Promise.all([

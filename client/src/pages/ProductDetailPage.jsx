@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Camera, CheckCircle2, Heart, Ruler, ShieldCheck, ShoppingBag } from 'lucide-react';
-import { apiRequest, formatCAD } from '../api/client';
+import { apiRequest, formatCAD, getCachedApiResponse } from '../api/client';
 import { useApp } from '../context/AppContext';
 import SeoHead from '../components/SeoHead';
 import ProductCard from '../components/ProductCard';
@@ -10,34 +10,67 @@ import InlineProductTryOn from '../components/InlineProductTryOn';
 export default function ProductDetailPage() {
   const { slug } = useParams();
   const [searchParams] = useSearchParams();
+  const variantIdParam = Number(searchParams.get('variant'));
   const navigate = useNavigate();
   const { addToCart, toggleWishlist, wishlist } = useApp();
-  const [product, setProduct] = useState(null);
-  const [related, setRelated] = useState([]);
-  const [activeImage, setActiveImage] = useState('');
-  const [selectedVariant, setSelectedVariant] = useState(null);
-  const [loading, setLoading] = useState(true);
+
+  const initialCached = getCachedApiResponse(`/api/catalog/products/${slug}`);
+  const initialProduct = initialCached?.product || null;
+  const initialVariant =
+    initialProduct?.variants?.find((v) => v.id === variantIdParam) ||
+    initialProduct?.variants?.[0] ||
+    null;
+
+  const [product, setProduct] = useState(initialProduct);
+  const [related, setRelated] = useState(initialCached?.related || []);
+  const [activeImage, setActiveImage] = useState(initialProduct?.primary_image || '');
+  const [selectedVariant, setSelectedVariant] = useState(initialVariant);
+  const [loading, setLoading] = useState(!initialProduct);
   const [error, setError] = useState('');
   const tryOnRef = useRef(null);
 
   useEffect(() => {
-    setLoading(true);
+    const endpoint = `/api/catalog/products/${slug}`;
+    const cached = getCachedApiResponse(endpoint);
+    if (cached?.product) {
+      setProduct(cached.product);
+      setRelated(cached.related || []);
+      setActiveImage(cached.product.primary_image);
+      const matched =
+        cached.product.variants?.find((v) => v.id === variantIdParam) ||
+        cached.product.variants?.[0] ||
+        null;
+      setSelectedVariant(matched);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
+    let cancelled = false;
     setError('');
-    apiRequest(`/api/catalog/products/${slug}`)
+    apiRequest(endpoint)
       .then((res) => {
+        if (cancelled) return;
         setProduct(res.product);
         setRelated(res.related || []);
         setActiveImage(res.product.primary_image);
-        const variantIdParam = Number(searchParams.get('variant'));
         const matchedVariant =
           res.product.variants?.find((v) => v.id === variantIdParam) ||
           res.product.variants?.[0] ||
           null;
         setSelectedVariant(matchedVariant);
       })
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
-  }, [slug, searchParams]);
+      .catch((err) => {
+        if (!cancelled) setError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [slug, variantIdParam]);
 
   if (loading) {
     return (

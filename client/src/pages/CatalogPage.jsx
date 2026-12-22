@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Filter, Search, SlidersHorizontal, X } from 'lucide-react';
-import { apiRequest } from '../api/client';
+import { apiRequest, getCachedApiResponse } from '../api/client';
 import SeoHead from '../components/SeoHead';
 import ProductCard from '../components/ProductCard';
 import { FrameShapeIcon } from '../components/ShapeIcons';
@@ -35,11 +35,6 @@ export default function CatalogPage({
   eyebrow = 'EYEFINITY EYEGLASSES COLLECTION',
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [products, setProducts] = useState([]);
-  const [shapes, setShapes] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
-
   const search = searchParams.get('search') || '';
   const shape = searchParams.get('shape') || '';
   const category = searchParams.get('category') || '';
@@ -47,6 +42,29 @@ export default function CatalogPage({
   const sort = searchParams.get('sort') || 'featured';
   const minPrice = searchParams.get('minPrice') || '';
   const maxPrice = searchParams.get('maxPrice') || '';
+
+  const buildQueryPath = () => {
+    const params = new URLSearchParams();
+    if (presetType) params.set('type', presetType);
+    if (search) params.set('search', search);
+    if (shape) params.set('shape', shape);
+    if (category) params.set('category', category);
+    if (material) params.set('material', material);
+    if (minPrice) params.set('minPrice', minPrice);
+    if (maxPrice) params.set('maxPrice', maxPrice);
+    if (sort) params.set('sort', sort);
+    return `/api/catalog/products?${params.toString()}`;
+  };
+
+  const initialQueryPath = buildQueryPath();
+  const initialProductsCache = getCachedApiResponse(initialQueryPath);
+  const initialShapesCache = getCachedApiResponse('/api/catalog/shapes');
+  const initialCategoriesCache = getCachedApiResponse('/api/catalog/categories');
+
+  const [products, setProducts] = useState(initialProductsCache?.products || []);
+  const [shapes, setShapes] = useState(initialShapesCache?.shapes || []);
+  const [categories, setCategories] = useState(initialCategoriesCache?.categories || []);
+  const [loading, setLoading] = useState(!initialProductsCache);
 
   const priceTierValue =
     maxPrice === '59' && !minPrice
@@ -73,21 +91,27 @@ export default function CatalogPage({
   }, []);
 
   useEffect(() => {
-    setLoading(true);
-    const params = new URLSearchParams();
-    if (presetType) params.set('type', presetType);
-    if (search) params.set('search', search);
-    if (shape) params.set('shape', shape);
-    if (category) params.set('category', category);
-    if (material) params.set('material', material);
-    if (minPrice) params.set('minPrice', minPrice);
-    if (maxPrice) params.set('maxPrice', maxPrice);
-    if (sort) params.set('sort', sort);
+    const queryPath = buildQueryPath();
+    const cached = getCachedApiResponse(queryPath);
+    if (cached?.products) {
+      setProducts(cached.products);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
 
-    apiRequest(`/api/catalog/products?${params.toString()}`)
-      .then((res) => setProducts(res.products || []))
+    let cancelled = false;
+    apiRequest(queryPath)
+      .then((res) => {
+        if (!cancelled) setProducts(res.products || []);
+      })
       .catch(console.error)
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [presetType, search, shape, category, material, minPrice, maxPrice, sort]);
 
   const updateFilter = (key, value) => {

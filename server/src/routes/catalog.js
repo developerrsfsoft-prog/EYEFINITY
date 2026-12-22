@@ -3,6 +3,11 @@ import { getDb } from '../db/database.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
 const router = express.Router();
+const PUBLIC_CACHE = 'public, s-maxage=60, stale-while-revalidate=300';
+
+function setPublicCache(res) {
+  res.set('Cache-Control', PUBLIC_CACHE);
+}
 
 export async function hydrateProducts(db, rows) {
   if (!rows.length) return [];
@@ -51,6 +56,7 @@ router.get(
        GROUP BY c.id
        ORDER BY c.sort_order ASC`
     );
+    setPublicCache(res);
     res.json({ categories });
   })
 );
@@ -66,6 +72,7 @@ router.get(
        GROUP BY s.id
        ORDER BY s.sort_order ASC`
     );
+    setPublicCache(res);
     res.json({ shapes });
   })
 );
@@ -87,6 +94,7 @@ router.get(
       ...co,
       compatible_lens_codes: JSON.parse(co.compatible_lens_codes_json || '[]'),
     }));
+    setPublicCache(res);
     res.json({ lensTypes, lensCoatings });
   })
 );
@@ -168,6 +176,7 @@ router.get(
     const rows = await db.all(sql, ...params);
     const products = await hydrateProducts(db, rows);
 
+    setPublicCache(res);
     res.json({ products, total: products.length });
   })
 );
@@ -190,7 +199,6 @@ router.get(
       return res.status(404).json({ error: 'Product not found.' });
     }
 
-    const [product] = await hydrateProducts(db, [row]);
     const relatedRows = await db.all(
       `SELECT p.*, c.name AS category_name, c.slug AS category_slug,
               fs.name AS shape_name, fs.slug AS shape_slug
@@ -200,11 +208,15 @@ router.get(
        WHERE p.is_visible = 1 AND p.id != ? AND p.product_type = ?
        ORDER BY p.is_featured DESC, p.sort_order ASC
        LIMIT 4`,
-      product.id,
-      product.product_type
+      row.id,
+      row.product_type
     );
 
-    res.json({ product, related: await hydrateProducts(db, relatedRows) });
+    const hydratedAll = await hydrateProducts(db, [row, ...relatedRows]);
+    const [product, ...related] = hydratedAll;
+
+    setPublicCache(res);
+    res.json({ product, related });
   })
 );
 
@@ -269,10 +281,9 @@ router.get(
       };
     }
 
-    const [featuredOptical, luxuryOptical] = await Promise.all([
-      hydrateProducts(db, opticalRows),
-      hydrateProducts(db, luxuryRows),
-    ]);
+    const hydratedAll = await hydrateProducts(db, [...opticalRows, ...luxuryRows]);
+    const featuredOptical = hydratedAll.slice(0, opticalRows.length);
+    const luxuryOptical = hydratedAll.slice(opticalRows.length);
 
     const lensTypes = ltRows.map((lt) => ({
       ...lt,
@@ -285,6 +296,7 @@ router.get(
       compatible_lens_codes: JSON.parse(co.compatible_lens_codes_json || '[]'),
     }));
 
+    setPublicCache(res);
     res.json({
       sections,
       categories,

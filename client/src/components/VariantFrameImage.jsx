@@ -1,6 +1,26 @@
 import React, { useEffect, useState } from 'react';
 
 const recolorCache = new Map();
+const inFlightRecolor = new Map();
+const baseImageCache = new Map();
+const MAX_RECOLOR_WIDTH = 520;
+
+function loadBaseImage(src) {
+  if (!baseImageCache.has(src)) {
+    const p = new Promise((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => resolve(img);
+      img.onerror = () => {
+        baseImageCache.delete(src);
+        reject(new Error('Image load failed'));
+      };
+      img.src = src;
+    });
+    baseImageCache.set(src, p);
+  }
+  return baseImageCache.get(src);
+}
 
 // Normalized (x, y) seed coordinates inside the left & right lenses for studio sunglasses photos,
 // allowing pixel-exact BFS lens-interior masking so ONLY the frame changes color while the
@@ -194,28 +214,32 @@ function buildLensProtectionMask(data, w, h, src) {
  * while keeping the studio background, clear optical lenses, and polarized sunglass lenses untouched.
  */
 function generateVariantDataUrl(src, colorHex) {
-  return new Promise((resolve) => {
-    const cacheKey = `${src}|${colorHex.toLowerCase()}|v3`;
-    if (recolorCache.has(cacheKey)) {
-      resolve({ url: recolorCache.get(cacheKey), isStudio: true });
-      return;
-    }
+  const cacheKey = `${src}|${colorHex.toLowerCase()}|v4`;
+  if (recolorCache.has(cacheKey)) {
+    return Promise.resolve({ url: recolorCache.get(cacheKey), isStudio: true });
+  }
+  if (inFlightRecolor.has(cacheKey)) {
+    return inFlightRecolor.get(cacheKey);
+  }
 
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
+  const job = loadBaseImage(src)
+    .then((img) => {
       try {
-        const w = img.naturalWidth;
-        const h = img.naturalHeight;
-        if (!w || !h) {
-          resolve({ url: src, isStudio: false });
-          return;
+        const natW = img.naturalWidth;
+        const natH = img.naturalHeight;
+        if (!natW || !natH) {
+          return { url: src, isStudio: false };
         }
+        // Downscale recolor working canvas to <= 520px wide (~4x faster pixel pass, crisp on cards)
+        const scale = Math.min(1, MAX_RECOLOR_WIDTH / natW);
+        const w = Math.max(1, Math.round(natW * scale));
+        const h = Math.max(1, Math.round(natH * scale));
+
         const canvas = document.createElement('canvas');
         canvas.width = w;
         canvas.height = h;
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        ctx.drawImage(img, 0, 0);
+        ctx.drawImage(img, 0, 0, w, h);
 
         const imageData = ctx.getImageData(0, 0, w, h);
         const data = imageData.data;
@@ -236,8 +260,7 @@ function generateVariantDataUrl(src, colorHex) {
         const avgCornerLum = cornerLumSum / sampleCoords.length;
 
         if (avgCornerLum < 0.84) {
-          resolve({ url: src, isStudio: false });
-          return;
+          return { url: src, isStudio: false };
         }
 
         // Build sunglass lens protection mask (null for clear optical frames)
@@ -298,16 +321,20 @@ function generateVariantDataUrl(src, colorHex) {
         }
 
         ctx.putImageData(imageData, 0, 0);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
         recolorCache.set(cacheKey, dataUrl);
-        resolve({ url: dataUrl, isStudio: true });
+        return { url: dataUrl, isStudio: true };
       } catch {
-        resolve({ url: src, isStudio: false });
+        return { url: src, isStudio: false };
       }
-    };
-    img.onerror = () => resolve({ url: src, isStudio: false });
-    img.src = src;
-  });
+    })
+    .catch(() => ({ url: src, isStudio: false }))
+    .finally(() => {
+      inFlightRecolor.delete(cacheKey);
+    });
+
+  inFlightRecolor.set(cacheKey, job);
+  return job;
 }
 
 export default function VariantFrameImage({

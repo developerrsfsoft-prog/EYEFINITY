@@ -11,13 +11,12 @@ import {
   setSavedTryOnEnabled,
   setSavedTryOnPhoto,
 } from '../utils/tryOnSessionStore';
+import {
+  getFaceLandmarker,
+  preparePortraitForTryOn,
+  prewarmFaceLandmarker,
+} from '../utils/faceLandmarkerPool';
 import VariantFrameImage from './VariantFrameImage';
-
-const LOCAL_WASM_ROOT = '/mediapipe/wasm';
-const CDN_WASM_ROOT = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
-const LOCAL_MODEL_URL = '/mediapipe/face_landmarker.task';
-const CDN_MODEL_URL =
-  'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 
 const InlineProductTryOn = forwardRef(function InlineProductTryOn(
   { product, selectedVariant, onSelectVariant, activeImage, onSelectImage, supportsTryOn },
@@ -56,41 +55,12 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
   const stateRef = useRef({});
   stateRef.current = { product, selectedVariant };
 
-  const createFaceLandmarker = useCallback(async (runningMode) => {
-    const vision = await import('@mediapipe/tasks-vision');
-
-    let filesetResolver;
-    try {
-      filesetResolver = await vision.FilesetResolver.forVisionTasks(LOCAL_WASM_ROOT);
-    } catch {
-      filesetResolver = await vision.FilesetResolver.forVisionTasks(CDN_WASM_ROOT);
+  // Silently pre-warm the shared MediaPipe FaceLandmarker during browser idle time
+  useEffect(() => {
+    if (supportsTryOn) {
+      prewarmFaceLandmarker('IMAGE');
     }
-
-    let modelUrl = LOCAL_MODEL_URL;
-    try {
-      const head = await fetch(LOCAL_MODEL_URL, { method: 'HEAD' });
-      if (!head.ok) modelUrl = CDN_MODEL_URL;
-    } catch {
-      modelUrl = CDN_MODEL_URL;
-    }
-
-    try {
-      return await vision.FaceLandmarker.createFromOptions(filesetResolver, {
-        baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
-        runningMode,
-        numFaces: 1,
-        minFaceDetectionConfidence: 0.45,
-        minFacePresenceConfidence: 0.45,
-        minTrackingConfidence: 0.45,
-      });
-    } catch {
-      return await vision.FaceLandmarker.createFromOptions(filesetResolver, {
-        baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
-        runningMode,
-        numFaces: 1,
-      });
-    }
-  }, []);
+  }, [supportsTryOn]);
 
   const stopCamera = useCallback(() => {
     if (rafRef.current) {
@@ -132,10 +102,7 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
   useEffect(() => {
     return () => {
       stopCamera();
-      try {
-        videoLandmarkerRef.current?.close?.();
-        imageLandmarkerRef.current?.close?.();
-      } catch {}
+      // Keep shared singleton landmarkers alive in faceLandmarkerPool for instant reuse!
     };
   }, [stopCamera]);
 
@@ -249,30 +216,33 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
     }
 
     try {
-      setEngineState('loading_model');
-      setStatusNote('Loading on-device AR face tracking...');
-      if (!videoLandmarkerRef.current) {
-        videoLandmarkerRef.current = await createFaceLandmarker('VIDEO');
-      }
-
       setEngineState('requesting_camera');
-      setStatusNote('Waiting for camera permission...');
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 720 } },
-        audio: false,
-      });
+      setStatusNote('Opening camera & initializing AR tracking...');
 
+      // Parallelize camera permission/stream + singleton MediaPipe landmarker + frame sprite
+      const [landmarker, stream] = await Promise.all([
+        getFaceLandmarker('VIDEO'),
+        navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 720 } },
+          audio: false,
+        }),
+        preloadEyewearSprite(stateRef.current.product, stateRef.current.selectedVariant).catch(
+          () => {}
+        ),
+      ]);
+
+      videoLandmarkerRef.current = landmarker;
       streamRef.current = stream;
       const video = videoRef.current;
       if (video) {
         video.srcObject = stream;
         await new Promise((resolve) => {
+          if (video.readyState >= 1) return resolve();
           video.onloadedmetadata = () => resolve();
-          setTimeout(resolve, 1200);
+          setTimeout(resolve, 900);
         });
         await video.play();
       }
-      await preloadEyewearSprite(stateRef.current.product, stateRef.current.selectedVariant);
       setStatusNote('');
       setEngineState('active');
       startTrackingLoop();
@@ -291,7 +261,7 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
         setErrorMessage(err.message || 'Unable to start live camera.');
       }
     }
-  }, [createFaceLandmarker, startTrackingLoop, stopCamera]);
+  }, [startTrackingLoop, stopCamera]);
 
   const handleUploadImage = async (e) => {
     const file = e.target.files?.[0];
@@ -305,26 +275,20 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
     try {
       setEngineState('loading_model');
       setStatusNote('Detecting face landmarks...');
-      if (!imageLandmarkerRef.current) {
-        imageLandmarkerRef.current = await createFaceLandmarker('IMAGE');
-      }
 
-      // Convert to persistent DataURL so it stays valid across all product pages
-      const dataUrl = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('Could not read the selected image.'));
-        reader.readAsDataURL(file);
-      });
+      // Parallelize fast portrait downscale + singleton MediaPipe landmarker + eyewear sprite
+      const [landmarker, prepared] = await Promise.all([
+        getFaceLandmarker('IMAGE'),
+        preparePortraitForTryOn(file, 900, 0.88),
+        preloadEyewearSprite(stateRef.current.product, stateRef.current.selectedVariant).catch(
+          () => {}
+        ),
+      ]);
 
-      const img = new Image();
-      await new Promise((resolve, reject) => {
-        img.onload = resolve;
-        img.onerror = () => reject(new Error('Could not decode the selected image.'));
-        img.src = dataUrl;
-      });
+      imageLandmarkerRef.current = landmarker;
+      const { dataUrl, img } = prepared;
 
-      const result = imageLandmarkerRef.current.detect(img);
+      const result = landmarker.detect(img);
       if (!result?.faceLandmarks?.length) {
         throw new Error('No clear front-facing face detected. Please upload a clear front selfie.');
       }
@@ -353,7 +317,6 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
       setHasSavedPhoto(true);
       setTelemetry(nextTelemetry);
 
-      await preloadEyewearSprite(stateRef.current.product, stateRef.current.selectedVariant);
       setStatusNote('');
       setEngineState('photo_active');
       requestAnimationFrame(() => {

@@ -18,7 +18,7 @@ import {
   Sparkles,
   Upload,
 } from 'lucide-react';
-import { apiRequest, formatCAD } from '../api/client';
+import { apiRequest, formatCAD, getCachedApiResponse } from '../api/client';
 import { useApp } from '../context/AppContext';
 import {
   computeFacePose,
@@ -29,37 +29,11 @@ import {
 import PhoneQrTryOnModal from '../components/PhoneQrTryOnModal';
 import VariantFrameImage from '../components/VariantFrameImage';
 import SeoHead from '../components/SeoHead';
-
-// Compress and normalize orientation of mobile camera / gallery photos cleanly on-device
-async function compressImageFileToDataUrl(file, maxDimension = 1080, quality = 0.88) {
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = new Image();
-    await new Promise((resolve, reject) => {
-      img.onload = resolve;
-      img.onerror = () => reject(new Error('Could not read the selected photo.'));
-      img.src = objectUrl;
-    });
-    const scale = Math.min(1, maxDimension / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
-    const width = Math.max(1, Math.round((img.naturalWidth || 640) * scale));
-    const height = Math.max(1, Math.round((img.naturalHeight || 480) * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(img, 0, 0, width, height);
-    return canvas.toDataURL('image/jpeg', quality);
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
-}
-
-// Local bundled WASM & model (fast, zero-CDN dependency) with automatic official CDN fallback
-const LOCAL_WASM_ROOT = '/mediapipe/wasm';
-const CDN_WASM_ROOT = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
-const LOCAL_MODEL_URL = '/mediapipe/face_landmarker.task';
-const CDN_MODEL_URL =
-  'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+import {
+  getFaceLandmarker,
+  preparePortraitForTryOn,
+  prewarmFaceLandmarker,
+} from '../utils/faceLandmarkerPool';
 
 const STUDIO_MODELS = [
   {
@@ -92,7 +66,8 @@ export default function VirtualTryOnPage() {
   const [searchParams] = useSearchParams();
   const phoneSessionToken = searchParams.get('phoneSession') || '';
   const { addToCart, notify } = useApp();
-  const [frames, setFrames] = useState([]);
+  const initialFramesCache = getCachedApiResponse('/api/catalog/products?tryon=1');
+  const [frames, setFrames] = useState(initialFramesCache?.products || []);
   const [tryonCat, setTryonCat] = useState('all');
   const [frameA, setFrameA] = useState(null);
   const [frameB, setFrameB] = useState(null);
@@ -183,41 +158,9 @@ export default function VirtualTryOnPage() {
       .catch(console.error);
   }, [searchParams]);
 
-  const createFaceLandmarker = useCallback(async (runningMode) => {
-    const vision = await import('@mediapipe/tasks-vision');
-
-    let filesetResolver;
-    try {
-      filesetResolver = await vision.FilesetResolver.forVisionTasks(LOCAL_WASM_ROOT);
-    } catch {
-      filesetResolver = await vision.FilesetResolver.forVisionTasks(CDN_WASM_ROOT);
-    }
-
-    // Prefer locally bundled model first; fall back to Google Storage CDN if absent
-    let modelUrl = LOCAL_MODEL_URL;
-    try {
-      const head = await fetch(LOCAL_MODEL_URL, { method: 'HEAD' });
-      if (!head.ok) modelUrl = CDN_MODEL_URL;
-    } catch {
-      modelUrl = CDN_MODEL_URL;
-    }
-
-    try {
-      return await vision.FaceLandmarker.createFromOptions(filesetResolver, {
-        baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
-        runningMode,
-        numFaces: 1,
-        minFaceDetectionConfidence: 0.45,
-        minFacePresenceConfidence: 0.45,
-        minTrackingConfidence: 0.45,
-      });
-    } catch {
-      return await vision.FaceLandmarker.createFromOptions(filesetResolver, {
-        baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
-        runningMode,
-        numFaces: 1,
-      });
-    }
+  // Silently pre-warm the shared MediaPipe FaceLandmarker when Try-On Studio opens
+  useEffect(() => {
+    prewarmFaceLandmarker('IMAGE');
   }, []);
 
   const stopCamera = useCallback(() => {
@@ -240,10 +183,7 @@ export default function VirtualTryOnPage() {
   useEffect(() => {
     return () => {
       stopCamera();
-      try {
-        videoLandmarkerRef.current?.close?.();
-        imageLandmarkerRef.current?.close?.();
-      } catch {}
+      // Keep shared singleton landmarkers alive in faceLandmarkerPool for instant reuse!
     };
   }, [stopCamera]);
 
@@ -412,30 +352,33 @@ export default function VirtualTryOnPage() {
     }
 
     try {
-      setEngineState('loading_model');
-      setStatusNote('Loading on-device MediaPipe 468-point Face Landmarker...');
-      if (!videoLandmarkerRef.current) {
-        videoLandmarkerRef.current = await createFaceLandmarker('VIDEO');
-      }
-
       setEngineState('requesting_camera');
-      setStatusNote('Waiting for front-camera permission...');
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: 'user',
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
-        audio: false,
-      });
+      setStatusNote('Opening camera & initializing on-device AR tracking...');
 
+      const [landmarker, stream] = await Promise.all([
+        getFaceLandmarker('VIDEO'),
+        navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: 'user',
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        }),
+        stateRef.current.frameA
+          ? preloadEyewearSprite(stateRef.current.frameA, stateRef.current.variantA).catch(() => {})
+          : Promise.resolve(),
+      ]);
+
+      videoLandmarkerRef.current = landmarker;
       streamRef.current = stream;
       const video = videoRef.current;
       if (video) {
         video.srcObject = stream;
         await new Promise((resolve) => {
+          if (video.readyState >= 1) return resolve();
           video.onloadedmetadata = () => resolve();
-          setTimeout(resolve, 1200);
+          setTimeout(resolve, 900);
         });
         await video.play();
       }
@@ -469,19 +412,25 @@ export default function VirtualTryOnPage() {
     try {
       setEngineState('loading_model');
       setStatusNote('Running on-device MediaPipe 468-point face detection on photo...');
-      if (!imageLandmarkerRef.current) {
-        imageLandmarkerRef.current = await createFaceLandmarker('IMAGE');
-      }
 
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      await new Promise((resolve, reject) => {
-        img.onload = resolve;
-        img.onerror = () => reject(new Error('Could not load selected portrait image.'));
-        img.src = imgUrl;
-      });
+      const loadImg = () =>
+        new Promise((resolve, reject) => {
+          const el = new Image();
+          el.crossOrigin = 'anonymous';
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('Could not load selected portrait image.'));
+          el.src = imgUrl;
+        });
 
-      const result = imageLandmarkerRef.current.detect(img);
+      const [landmarker, img] = await Promise.all([
+        getFaceLandmarker('IMAGE'),
+        loadImg(),
+        frameA ? preloadEyewearSprite(frameA, variantA).catch(() => {}) : Promise.resolve(),
+        frameB ? preloadEyewearSprite(frameB, variantB).catch(() => {}) : Promise.resolve(),
+      ]);
+      imageLandmarkerRef.current = landmarker;
+
+      const result = landmarker.detect(img);
       if (!result?.faceLandmarks?.length) {
         throw new Error(
           'No clear front-facing face detected in that photo. Please choose a well-lit front-facing selfie.'
@@ -500,10 +449,6 @@ export default function VirtualTryOnPage() {
         yawDeg: pose.yawDeg,
       });
       setStatusNote('');
-      await Promise.all([
-        frameA ? preloadEyewearSprite(frameA, variantA) : Promise.resolve(),
-        frameB ? preloadEyewearSprite(frameB, variantB) : Promise.resolve(),
-      ]);
       setEngineState('photo_active');
       requestAnimationFrame(() => {
         renderFramePair(img, img.naturalWidth, img.naturalHeight, pose, false);
@@ -762,7 +707,7 @@ export default function VirtualTryOnPage() {
     e.target.value = '';
     if (!file) return;
     try {
-      const dataUrl = await compressImageFileToDataUrl(file, 1080, 0.88);
+      const { dataUrl } = await preparePortraitForTryOn(file, 900, 0.88);
       await runPhotoTryOn(dataUrl, phoneSessionToken ? 'phone' : 'custom');
       if (phoneSessionToken) {
         await syncPhotoToPairedDesktop(dataUrl);

@@ -12,7 +12,7 @@ import {
   Sun,
 } from 'lucide-react';
 import '../styles/home.css';
-import { apiRequest } from '../api/client';
+import { apiRequest, getCachedApiResponse } from '../api/client';
 import { useApp } from '../context/AppContext';
 import SeoHead from '../components/SeoHead';
 import ProductCard from '../components/ProductCard';
@@ -26,7 +26,7 @@ const TRYON_PREVIEW_FRAMES = [
 
 export default function HomePage() {
   const { notify } = useApp();
-  const [data, setData] = useState(null);
+  const [data, setData] = useState(() => getCachedApiResponse('/api/catalog/homepage'));
   const [activeTryonFrame, setActiveTryonFrame] = useState(TRYON_PREVIEW_FRAMES[1]);
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterBusy, setNewsletterBusy] = useState(false);
