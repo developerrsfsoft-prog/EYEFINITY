@@ -85,31 +85,22 @@ export default function App() {
               <Route path="/" element={<HomePage />} />
               <Route
                 path="/shop"
-                element={<CatalogPage pageTitle="Shop All Eyewear & Care" eyebrow="COMPLETE COLLECTION" />}
+                element={<CatalogPage presetType="eyeglasses" pageTitle="All Eyeglasses" eyebrow="EYEFINITY EYEGLASSES COLLECTION" />}
               />
               <Route
                 path="/eyeglasses"
                 element={
                   <CatalogPage
                     presetType="eyeglasses"
-                    pageTitle="Optical Eyeglasses"
+                    pageTitle="All Eyeglasses"
                     eyebrow="CANADIAN OPTICAL COLLECTION"
                   />
                 }
               />
-              <Route
-                path="/sunglasses"
-                element={
-                  <CatalogPage
-                    presetType="sunglasses"
-                    pageTitle="Polarized Sunglasses"
-                    eyebrow="SOLAR EDITORIAL COLLECTION"
-                  />
-                }
-              />
+              <Route path="/sunglasses" element={<Navigate to="/eyeglasses" replace />} />
               <Route path="/product/:slug" element={<ProductDetailPage />} />
               <Route path="/lenses" element={<LensWizardPage />} />
-              <Route path="/lens-replacement" element={<LensReplacementPage />} />
+              <Route path="/lens-replacement" element={<Navigate to="/eyeglasses" replace />} />
               <Route path="/lens-guides" element={<LensGuidesHub />} />
               <Route path="/lens-guides/single-vision" element={<SpecificLensGuidePage guideKey="single-vision" />} />
               <Route path="/lens-guides/progressive" element={<SpecificLensGuidePage guideKey="progressive" />} />

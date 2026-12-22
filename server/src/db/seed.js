@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { getDb } from './database.js';
 import { runMigrations } from './migrate.js';
+import { syncEyeglassesCatalog } from './syncEyeglassesCatalog.js';
 import { config } from '../config.js';
 import { hashPassword } from '../utils/security.js';
 
@@ -9,14 +10,15 @@ export async function seedDatabase() {
   await runMigrations();
   const db = getDb();
 
-  // Fast-path check for warm/already-seeded Turso databases (avoids redundant round-trips on serverless cold starts)
-  const [adminRow, prodRow, secRow, setRow] = await Promise.all([
+  // Fast-path check for already-seeded Eyeglasses-only Turso database
+  const [adminRow, mensCat, visibleProds, secRow, setRow] = await Promise.all([
     db.get('SELECT id FROM users WHERE email = ?', config.adminSeedEmail),
-    db.get('SELECT COUNT(*) AS c FROM products'),
+    db.get("SELECT id FROM categories WHERE slug = 'mens-eyeglasses' AND is_active = 1"),
+    db.get("SELECT COUNT(*) AS c FROM products WHERE is_visible = 1 AND product_type = 'eyeglasses'"),
     db.get('SELECT COUNT(*) AS c FROM homepage_sections'),
     db.get('SELECT COUNT(*) AS c FROM website_settings'),
   ]);
-  if (adminRow && prodRow?.c >= 14 && secRow?.c >= 11 && setRow?.c >= 20) {
+  if (adminRow && mensCat && visibleProds?.c >= 70 && secRow?.c >= 11 && setRow?.c >= 20) {
     return;
   }
 
@@ -1099,6 +1101,9 @@ export async function seedDatabase() {
   for (const s of settings) {
     await insertSetting.run(...s);
   }
+
+  // Ensure the 4 active Eyeglasses categories & 72 curated eyeglasses are always synced
+  await syncEyeglassesCatalog();
 }
 
 const isDirectRun =

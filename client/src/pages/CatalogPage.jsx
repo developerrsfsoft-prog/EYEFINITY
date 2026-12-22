@@ -1,12 +1,39 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { Filter, Search, SlidersHorizontal, X } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import SeoHead from '../components/SeoHead';
 import ProductCard from '../components/ProductCard';
 import { FrameShapeIcon } from '../components/ShapeIcons';
 
-export default function CatalogPage({ presetType = '', pageTitle = 'Shop All Eyewear', eyebrow = 'EYEFINITY CATALOGUE' }) {
+const CATEGORY_COPY = {
+  'mens-eyeglasses': {
+    title: "Men's Eyeglasses",
+    eyebrow: "MEN'S OPTICAL COLLECTION",
+    lead: 'Sharp rectangular, wayfarer, browline, aviator, and titanium frames — from everyday bestsellers under C$ 59 to studio signatures.',
+  },
+  'womens-eyeglasses': {
+    title: "Women's Eyeglasses",
+    eyebrow: "WOMEN'S OPTICAL COLLECTION",
+    lead: 'Sculpted cat-eyes, featherlight wire rounds, geometric hexagons, and tailored bio-acetate frames crafted for effortless clarity.',
+  },
+  'kids-eyeglasses': {
+    title: "Kids' Eyeglasses",
+    eyebrow: "JUNIOR & KIDS' COLLECTION",
+    lead: 'Impact-resistant, bendable TR90 optical frames sized for ages 5–14 with vibrant colours and all-day classroom comfort.',
+  },
+  'luxury-eyeglasses': {
+    title: 'Luxury Eyeglasses',
+    eyebrow: 'LUXURY ATELIER COLLECTION',
+    lead: 'Flagship Japanese pure titanium, 18K-tone rimless, and 8mm hand-polished bio-acetate designer optical silhouettes.',
+  },
+};
+
+export default function CatalogPage({
+  presetType = 'eyeglasses',
+  pageTitle = 'All Eyeglasses',
+  eyebrow = 'EYEFINITY EYEGLASSES COLLECTION',
+}) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [products, setProducts] = useState([]);
   const [shapes, setShapes] = useState([]);
@@ -18,7 +45,17 @@ export default function CatalogPage({ presetType = '', pageTitle = 'Shop All Eye
   const category = searchParams.get('category') || '';
   const material = searchParams.get('material') || '';
   const sort = searchParams.get('sort') || 'featured';
+  const minPrice = searchParams.get('minPrice') || '';
   const maxPrice = searchParams.get('maxPrice') || '';
+
+  const priceTierValue =
+    maxPrice === '59' && !minPrice
+      ? '0-59'
+      : minPrice === '59' && maxPrice === '149'
+      ? '59-149'
+      : minPrice === '150' && !maxPrice
+      ? '150+'
+      : '';
 
   const [localSearch, setLocalSearch] = useState(search);
 
@@ -41,8 +78,9 @@ export default function CatalogPage({ presetType = '', pageTitle = 'Shop All Eye
     if (presetType) params.set('type', presetType);
     if (search) params.set('search', search);
     if (shape) params.set('shape', shape);
-    if (category && !presetType) params.set('category', category);
+    if (category) params.set('category', category);
     if (material) params.set('material', material);
+    if (minPrice) params.set('minPrice', minPrice);
     if (maxPrice) params.set('maxPrice', maxPrice);
     if (sort) params.set('sort', sort);
 
@@ -50,7 +88,7 @@ export default function CatalogPage({ presetType = '', pageTitle = 'Shop All Eye
       .then((res) => setProducts(res.products || []))
       .catch(console.error)
       .finally(() => setLoading(false));
-  }, [presetType, search, shape, category, material, maxPrice, sort]);
+  }, [presetType, search, shape, category, material, minPrice, maxPrice, sort]);
 
   const updateFilter = (key, value) => {
     const next = new URLSearchParams(searchParams);
@@ -59,37 +97,79 @@ export default function CatalogPage({ presetType = '', pageTitle = 'Shop All Eye
     setSearchParams(next);
   };
 
+  const updatePriceTier = (tier) => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('minPrice');
+    next.delete('maxPrice');
+    if (tier === '0-59') {
+      next.set('maxPrice', '59');
+    } else if (tier === '59-149') {
+      next.set('minPrice', '59');
+      next.set('maxPrice', '149');
+    } else if (tier === '150+') {
+      next.set('minPrice', '150');
+    }
+    setSearchParams(next);
+  };
+
   const clearAllFilters = () => {
     setSearchParams({});
     setLocalSearch('');
   };
 
-  const hasFilters = Boolean(search || shape || category || material || maxPrice);
+  const activeCopy = CATEGORY_COPY[category] || {
+    title: pageTitle,
+    eyebrow,
+    lead: "Explore EYEFINITY's complete optical collection across Men's, Women's, Kids', and Luxury frames — every pair features 1-to-1 live Virtual Try-On and custom prescription lenses.",
+  };
+
+  const hasFilters = Boolean(search || shape || category || material || minPrice || maxPrice);
+  const totalCatalogCount = categories.reduce((sum, c) => sum + Number(c.product_count || 0), 0);
 
   return (
     <>
       <SeoHead
-        title={pageTitle}
-        description={`Browse EYEFINITY ${pageTitle.toLowerCase()} — filter by frame shape, material, and price with live virtual try-on and prescription lens options.`}
-        canonicalPath={presetType === 'eyeglasses' ? '/eyeglasses' : presetType === 'sunglasses' ? '/sunglasses' : '/shop'}
+        title={activeCopy.title}
+        description={activeCopy.lead}
+        canonicalPath={category ? `/eyeglasses?category=${category}` : '/eyeglasses'}
       />
 
       <section className="section-sm section-ivory" style={{ borderBottom: '1px solid var(--border)' }}>
         <div className="container">
-          <span className="eyebrow">{eyebrow}</span>
-          <h1 className="h-section" style={{ marginBottom: 8 }}>{pageTitle}</h1>
-          <p className="lead" style={{ marginBottom: 22 }}>
-            Architectural Canadian eyewear — filter by silhouette shape, material, or price. All placeholder
-            catalog products and pricing are configurable via the Admin Dashboard.
-          </p>
+          <span className="eyebrow">{activeCopy.eyebrow}</span>
+          <h1 className="h-section" style={{ marginBottom: 8 }}>{activeCopy.title}</h1>
+          <p className="lead" style={{ marginBottom: 20 }}>{activeCopy.lead}</p>
+
+          {/* Primary Eyeglasses Category Tabs: All / Men's / Women's / Kids' / Luxury */}
+          {categories.length > 0 && (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+              <button
+                type="button"
+                onClick={() => updateFilter('category', '')}
+                className={`btn btn-sm ${!category ? 'btn-primary' : 'btn-outline'}`}
+              >
+                All Eyeglasses {totalCatalogCount ? `(${totalCatalogCount})` : ''}
+              </button>
+              {categories.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => updateFilter('category', category === c.slug ? '' : c.slug)}
+                  className={`btn btn-sm ${category === c.slug ? 'btn-primary' : 'btn-outline'}`}
+                >
+                  {c.name.replace(' Eyeglasses', '')} ({c.product_count || 0})
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Interactive Shape Filter Bar */}
           {shapes.length > 0 && (
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <button
                 type="button"
                 onClick={() => updateFilter('shape', '')}
-                className={`btn btn-sm ${!shape ? 'btn-primary' : 'btn-outline'}`}
+                className={`btn btn-sm ${!shape ? 'btn-accent' : 'btn-outline'}`}
               >
                 All Shapes
               </button>
@@ -101,8 +181,8 @@ export default function CatalogPage({ presetType = '', pageTitle = 'Shop All Eye
                   className={`btn btn-sm ${shape === s.slug ? 'btn-accent' : 'btn-outline'}`}
                   style={{ gap: 8 }}
                 >
-                  <span style={{ display: 'inline-flex', width: 28 }}>
-                    <FrameShapeIcon shape={s.slug} size={28} />
+                  <span style={{ display: 'inline-flex', width: 26 }}>
+                    <FrameShapeIcon shape={s.slug} size={26} />
                   </span>
                   {s.name}
                 </button>
@@ -135,30 +215,24 @@ export default function CatalogPage({ presetType = '', pageTitle = 'Shop All Eye
                 }}
                 style={{ position: 'relative', minWidth: 210, flex: '0 1 280px' }}
               >
-                <Search size={14} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--ink-muted)' }} />
+                <Search
+                  size={14}
+                  style={{
+                    position: 'absolute',
+                    left: 12,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: 'var(--ink-muted)',
+                  }}
+                />
                 <input
                   className="input"
                   style={{ paddingLeft: 34, minHeight: 40, fontSize: 13 }}
-                  placeholder="Search frame name, size, material..."
+                  placeholder="Search frame name, style, material..."
                   value={localSearch}
                   onChange={(e) => setLocalSearch(e.target.value)}
                 />
               </form>
-
-              {!presetType && (
-                <select
-                  className="select"
-                  style={{ width: 'auto', minHeight: 40, fontSize: 13 }}
-                  value={category}
-                  onChange={(e) => updateFilter('category', e.target.value)}
-                  aria-label="Filter by category"
-                >
-                  <option value="">All Categories</option>
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.slug}>{c.name}</option>
-                  ))}
-                </select>
-              )}
 
               <select
                 className="select"
@@ -169,21 +243,22 @@ export default function CatalogPage({ presetType = '', pageTitle = 'Shop All Eye
               >
                 <option value="">All Materials</option>
                 <option value="Acetate">Bio-Acetate</option>
-                <option value="Titanium">Titanium / Steel</option>
-                <option value="Leather">Optical Care</option>
+                <option value="Titanium">Titanium</option>
+                <option value="TR90">Ultralight TR90</option>
+                <option value="Steel">Stainless Steel</option>
               </select>
 
               <select
                 className="select"
                 style={{ width: 'auto', minHeight: 40, fontSize: 13 }}
-                value={maxPrice}
-                onChange={(e) => updateFilter('maxPrice', e.target.value)}
-                aria-label="Filter by max price"
+                value={priceTierValue}
+                onChange={(e) => updatePriceTier(e.target.value)}
+                aria-label="Filter by price range"
               >
                 <option value="">Any Price (CAD)</option>
-                <option value="50">Under C$ 50</option>
-                <option value="140">Under C$ 140</option>
-                <option value="160">Under C$ 160</option>
+                <option value="0-59">Under C$ 59</option>
+                <option value="59-149">C$ 59 – C$ 149</option>
+                <option value="150+">Luxury (C$ 150+)</option>
               </select>
 
               {hasFilters && (
@@ -195,7 +270,7 @@ export default function CatalogPage({ presetType = '', pageTitle = 'Shop All Eye
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-                {products.length} {products.length === 1 ? 'item' : 'items'}
+                {products.length} {products.length === 1 ? 'frame' : 'frames'}
               </span>
               <SlidersHorizontal size={14} color="var(--ink-muted)" />
               <select
@@ -205,7 +280,7 @@ export default function CatalogPage({ presetType = '', pageTitle = 'Shop All Eye
                 onChange={(e) => updateFilter('sort', e.target.value)}
                 aria-label="Sort products"
               >
-                <option value="featured">Sort: Featured</option>
+                <option value="featured">Sort: Best Sellers</option>
                 <option value="price_asc">Price: Low to High</option>
                 <option value="price_desc">Price: High to Low</option>
                 <option value="name_asc">Name: A to Z</option>
@@ -216,14 +291,14 @@ export default function CatalogPage({ presetType = '', pageTitle = 'Shop All Eye
 
           {loading ? (
             <div style={{ padding: '64px 0', textAlign: 'center', color: 'var(--ink-muted)' }}>
-              Loading EYEFINITY catalogue...
+              Loading EYEFINITY eyeglasses...
             </div>
           ) : products.length === 0 ? (
             <div className="card-box" style={{ textAlign: 'center', padding: 56 }}>
               <Filter size={28} color="var(--ink-muted)" style={{ marginBottom: 12 }} />
               <h3 className="h-card" style={{ marginBottom: 8 }}>No frames matched your filters</h3>
               <p style={{ color: 'var(--ink-muted)', marginBottom: 20 }}>
-                Try removing one or more filters or explore all silhouettes.
+                Try removing one or more filters or explore all eyeglasses.
               </p>
               <button type="button" className="btn btn-primary btn-sm" onClick={clearAllFilters}>
                 Reset All Filters
@@ -236,32 +311,6 @@ export default function CatalogPage({ presetType = '', pageTitle = 'Shop All Eye
               ))}
             </div>
           )}
-
-          {/* Contextual Lens Replacement Callout */}
-          <div
-            style={{
-              marginTop: 56,
-              padding: 28,
-              background: 'var(--bg-ivory)',
-              border: '1px solid var(--border)',
-              borderRadius: 6,
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 18,
-              flexWrap: 'wrap',
-            }}
-          >
-            <div>
-              <span className="eyebrow">ALREADY LOVE YOUR FRAMES?</span>
-              <h3 className="h-card" style={{ marginTop: 4 }}>
-                Keep your frames and upgrade to precision Canadian prescription lenses.
-              </h3>
-            </div>
-            <Link to="/lens-replacement" className="btn btn-primary btn-sm">
-              Explore Lens Replacement &rarr;
-            </Link>
-          </div>
         </div>
       </section>
     </>

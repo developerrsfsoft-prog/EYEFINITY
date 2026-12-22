@@ -10,10 +10,15 @@
 const FRONT_ASSET_MAP = {
   rectangle: '/assets/tryon/front-rectangle.jpg',
   square: '/assets/tryon/front-square.jpg',
-  geometric: '/assets/tryon/front-square.jpg',
+  geometric: '/assets/tryon/front-geometric.jpg',
   round: '/assets/tryon/front-round.jpg',
   oval: '/assets/tryon/front-oval.jpg',
   'cat-eye': '/assets/tryon/front-cateye.jpg',
+  browline: '/assets/tryon/front-browline.jpg',
+  aviator: '/assets/tryon/front-aviator.jpg',
+  wayfarer: '/assets/tryon/front-wayfarer.jpg',
+  rimless: '/assets/tryon/front-rimless.jpg',
+  kids: '/assets/tryon/front-kids.jpg',
   'sun-square': '/assets/tryon/front-sun-square.jpg',
   'sun-round': '/assets/tryon/front-sun-round.jpg',
   'sun-cateye': '/assets/tryon/front-sun-cateye.jpg',
@@ -307,17 +312,13 @@ export async function preloadEyewearSprite(frame, variant = null) {
   const colorHex = (variant?.color_hex || frame.tryon_color_hex || '#191C1F').toLowerCase();
   const colorName = (variant?.color_name || '').toLowerCase();
   const isSun = frame.product_type === 'sunglasses' || styleKey.startsWith('sun-');
-  const isWire = styleKey === 'round' && (frame.material || '').toLowerCase().includes('titanium');
+  const isWire = styleKey === 'round' || styleKey === 'aviator' || styleKey === 'rimless';
   const isTortoise =
     !isWire &&
     (colorName.includes('tortoise') || colorName.includes('havana') || colorName.includes('amber'));
-  // Keep original untouched photorealistic pixels only when swatch closely matches the base studio photo
-  const isDefaultColor = Boolean(
-    variant?.is_default &&
-      (styleKey === 'round' || styleKey === 'oval' || styleKey === 'cat-eye' || styleKey === 'sun-square')
-  );
+  const isDefaultColor = false;
 
-  const key = `${assetUrl}|${colorHex}|${isTortoise ? 't' : 's'}|${isDefaultColor ? 'd' : 'c'}`;
+  const key = `${assetUrl}|${colorHex}|${isTortoise ? 't' : 's'}|${isWire ? 'w' : 'f'}`;
   if (spriteCache.has(key)) return spriteCache.get(key);
 
   const img = await loadBaseImage(assetUrl);
@@ -338,15 +339,11 @@ function getCachedSprite(frame, variant = null) {
   const assetUrl = FRONT_ASSET_MAP[styleKey] || FRONT_ASSET_MAP.rectangle;
   const colorHex = (variant?.color_hex || frame.tryon_color_hex || '#191C1F').toLowerCase();
   const colorName = (variant?.color_name || '').toLowerCase();
-  const isWire = styleKey === 'round' && (frame.material || '').toLowerCase().includes('titanium');
+  const isWire = styleKey === 'round' || styleKey === 'aviator' || styleKey === 'rimless';
   const isTortoise =
     !isWire &&
     (colorName.includes('tortoise') || colorName.includes('havana') || colorName.includes('amber'));
-  const isDefaultColor = Boolean(
-    variant?.is_default &&
-      (styleKey === 'round' || styleKey === 'oval' || styleKey === 'cat-eye' || styleKey === 'sun-square')
-  );
-  const key = `${assetUrl}|${colorHex}|${isTortoise ? 't' : 's'}|${isDefaultColor ? 'd' : 'c'}`;
+  const key = `${assetUrl}|${colorHex}|${isTortoise ? 't' : 's'}|${isWire ? 'w' : 'f'}`;
   return spriteCache.get(key) || null;
 }
 

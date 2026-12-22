@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Camera,
+  ChevronDown,
   Heart,
   Menu,
   MessageCircle,
@@ -431,12 +432,22 @@ function QuickViewModal() {
 export default function Layout({ children }) {
   const { user, cart, wishlist, settings, setBagOpen, notify } = useApp();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [navDropdownOpen, setNavDropdownOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searchFocused, setSearchFocused] = useState(false);
   const [footerEmail, setFooterEmail] = useState('');
   const searchRef = useRef(null);
+  const dropdownRef = useRef(null);
   const navigate = useNavigate();
+
+  const EYEGLASSES_MENU_ITEMS = [
+    { to: '/eyeglasses', label: 'All Eyeglasses', meta: '72 frames • Complete collection' },
+    { to: '/eyeglasses?category=mens-eyeglasses', label: "Men's Eyeglasses", meta: '25 styles • Everyday & Titanium' },
+    { to: '/eyeglasses?category=womens-eyeglasses', label: "Women's Eyeglasses", meta: '25 styles • Cat-Eye, Round & Chic' },
+    { to: '/eyeglasses?category=kids-eyeglasses', label: "Kids' Eyeglasses", meta: '10 styles • Flexible TR90' },
+    { to: '/eyeglasses?category=luxury-eyeglasses', label: 'Luxury Eyeglasses', meta: '12 styles • Japanese Titanium & Atelier' },
+  ];
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
@@ -459,6 +470,9 @@ export default function Layout({ children }) {
     const onDocClick = (e) => {
       if (searchRef.current && !searchRef.current.contains(e.target)) {
         setSearchFocused(false);
+      }
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setNavDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocClick);
@@ -527,18 +541,95 @@ export default function Layout({ children }) {
           </div>
 
           <nav className="nav-links" aria-label="Primary Navigation">
-            <NavLink to="/eyeglasses" className="nav-link">
-              Eyeglasses
-            </NavLink>
-            <NavLink to="/sunglasses" className="nav-link">
-              Sunglasses
-            </NavLink>
-            <NavLink to="/lenses" className="nav-link">
-              Lenses
-            </NavLink>
-            <NavLink to="/lens-replacement" className="nav-link">
-              Lens Replacement
-            </NavLink>
+            <div
+              ref={dropdownRef}
+              style={{ position: 'relative' }}
+              onMouseEnter={() => setNavDropdownOpen(true)}
+              onMouseLeave={() => setNavDropdownOpen(false)}
+            >
+              <button
+                type="button"
+                className="nav-link"
+                onClick={() => setNavDropdownOpen((v) => !v)}
+                aria-expanded={navDropdownOpen}
+                aria-haspopup="menu"
+                style={{
+                  background: 'transparent',
+                  border: 0,
+                  padding: '6px 0',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  cursor: 'pointer',
+                  font: 'inherit',
+                }}
+              >
+                Eyeglasses
+                <ChevronDown
+                  size={14}
+                  style={{
+                    transform: navDropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                    transition: 'transform 0.18s ease',
+                  }}
+                />
+              </button>
+
+              {navDropdownOpen && (
+                <div
+                  role="menu"
+                  style={{
+                    position: 'absolute',
+                    top: '100%',
+                    left: -12,
+                    paddingTop: 10,
+                    zIndex: 200,
+                    minWidth: 270,
+                  }}
+                >
+                  <div
+                    style={{
+                      background: '#fff',
+                      border: '1px solid var(--border)',
+                      borderRadius: 8,
+                      boxShadow: '0 16px 40px rgba(17, 24, 28, 0.12)',
+                      padding: 8,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 2,
+                    }}
+                  >
+                    {EYEGLASSES_MENU_ITEMS.map((item) => (
+                      <Link
+                        key={item.to}
+                        to={item.to}
+                        role="menuitem"
+                        onClick={() => setNavDropdownOpen(false)}
+                        style={{
+                          display: 'block',
+                          padding: '9px 12px',
+                          borderRadius: 6,
+                          transition: 'background 0.15s ease',
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.background = 'var(--bg-ivory)';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.background = 'transparent';
+                        }}
+                      >
+                        <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink)' }}>
+                          {item.label}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 1 }}>
+                          {item.meta}
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <NavLink to="/virtual-try-on" className="nav-link">
               Virtual Try-On <span className="badge-live">LIVE FIT</span>
             </NavLink>
@@ -654,13 +745,12 @@ export default function Layout({ children }) {
             </form>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {[
-                ['/shop', 'Shop All Eyewear'],
-                ['/eyeglasses', 'Eyeglasses'],
-                ['/sunglasses', 'Sunglasses'],
-                ['/lenses', 'Prescription Lens Studio'],
-                ['/lens-replacement', 'Lens Replacement'],
+                ['/eyeglasses', 'All Eyeglasses (72)'],
+                ['/eyeglasses?category=mens-eyeglasses', "Men's Eyeglasses (25)"],
+                ['/eyeglasses?category=womens-eyeglasses', "Women's Eyeglasses (25)"],
+                ['/eyeglasses?category=kids-eyeglasses', "Kids' Eyeglasses (10)"],
+                ['/eyeglasses?category=luxury-eyeglasses', 'Luxury Eyeglasses (12)'],
                 ['/virtual-try-on', 'Virtual Try-On (Live Fit)'],
-                ['/lens-guides', 'Optical Lens Guides'],
                 ['/frame-size-guide', 'Frame Size Guide'],
                 ['/our-story', 'Our Story'],
                 ['/contact', 'Contact'],
@@ -698,13 +788,13 @@ export default function Layout({ children }) {
             </div>
 
             <div>
-              <h4 className="footer-heading">SHOP</h4>
+              <h4 className="footer-heading">EYEGLASSES</h4>
               <ul className="footer-list">
-                <li><Link to="/shop">Shop All</Link></li>
-                <li><Link to="/eyeglasses">Optical Frames</Link></li>
-                <li><Link to="/sunglasses">Sunglasses</Link></li>
-                <li><Link to="/lenses">Prescription Lenses</Link></li>
-                <li><Link to="/lens-replacement">Lens Replacement</Link></li>
+                <li><Link to="/eyeglasses">All Eyeglasses</Link></li>
+                <li><Link to="/eyeglasses?category=mens-eyeglasses">Men&apos;s Eyeglasses</Link></li>
+                <li><Link to="/eyeglasses?category=womens-eyeglasses">Women&apos;s Eyeglasses</Link></li>
+                <li><Link to="/eyeglasses?category=kids-eyeglasses">Kids&apos; Eyeglasses</Link></li>
+                <li><Link to="/eyeglasses?category=luxury-eyeglasses">Luxury Eyeglasses</Link></li>
                 <li><Link to="/virtual-try-on">Virtual Try-On</Link></li>
               </ul>
             </div>

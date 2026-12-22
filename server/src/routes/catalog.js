@@ -217,8 +217,7 @@ router.get(
       categories,
       shapes,
       opticalRows,
-      sunRows,
-      accRows,
+      luxuryRows,
       ltRows,
       coRows,
     ] = await Promise.all([
@@ -227,7 +226,7 @@ router.get(
         `SELECT c.*, COUNT(p.id) AS product_count
          FROM categories c
          LEFT JOIN products p ON p.category_id = c.id AND p.is_visible = 1
-         WHERE c.is_active = 1 AND c.slug != 'optical-care'
+         WHERE c.is_active = 1
          GROUP BY c.id
          ORDER BY c.sort_order ASC`
       ),
@@ -244,29 +243,19 @@ router.get(
          FROM products p
          JOIN categories c ON c.id = p.category_id
          LEFT JOIN frame_shapes fs ON fs.id = p.frame_shape_id
-         WHERE p.is_visible = 1 AND p.product_type = 'eyeglasses'
+         WHERE p.is_visible = 1 AND p.product_type = 'eyeglasses' AND c.slug != 'luxury-eyeglasses'
+         ORDER BY p.is_featured DESC, p.sort_order ASC
+         LIMIT 8`
+      ),
+      db.all(
+        `SELECT p.*, c.name AS category_name, c.slug AS category_slug,
+                fs.name AS shape_name, fs.slug AS shape_slug
+         FROM products p
+         JOIN categories c ON c.id = p.category_id
+         LEFT JOIN frame_shapes fs ON fs.id = p.frame_shape_id
+         WHERE p.is_visible = 1 AND p.product_type = 'eyeglasses' AND c.slug = 'luxury-eyeglasses'
          ORDER BY p.is_featured DESC, p.sort_order ASC
          LIMIT 4`
-      ),
-      db.all(
-        `SELECT p.*, c.name AS category_name, c.slug AS category_slug,
-                fs.name AS shape_name, fs.slug AS shape_slug
-         FROM products p
-         JOIN categories c ON c.id = p.category_id
-         LEFT JOIN frame_shapes fs ON fs.id = p.frame_shape_id
-         WHERE p.is_visible = 1 AND p.product_type = 'sunglasses'
-         ORDER BY p.is_featured DESC, p.sort_order ASC
-         LIMIT 2`
-      ),
-      db.all(
-        `SELECT p.*, c.name AS category_name, c.slug AS category_slug,
-                fs.name AS shape_name, fs.slug AS shape_slug
-         FROM products p
-         JOIN categories c ON c.id = p.category_id
-         LEFT JOIN frame_shapes fs ON fs.id = p.frame_shape_id
-         WHERE p.is_visible = 1 AND p.product_type = 'accessory'
-         ORDER BY p.sort_order ASC
-         LIMIT 3`
       ),
       db.all('SELECT * FROM lens_types WHERE is_active = 1 ORDER BY sort_order ASC'),
       db.all('SELECT * FROM lens_coatings WHERE is_active = 1 ORDER BY sort_order ASC'),
@@ -280,10 +269,9 @@ router.get(
       };
     }
 
-    const [featuredOptical, featuredSunglasses, accessories] = await Promise.all([
+    const [featuredOptical, luxuryOptical] = await Promise.all([
       hydrateProducts(db, opticalRows),
-      hydrateProducts(db, sunRows),
-      hydrateProducts(db, accRows),
+      hydrateProducts(db, luxuryRows),
     ]);
 
     const lensTypes = ltRows.map((lt) => ({
@@ -302,8 +290,9 @@ router.get(
       categories,
       shapes,
       featuredOptical,
-      featuredSunglasses,
-      accessories,
+      luxuryOptical,
+      featuredSunglasses: [],
+      accessories: [],
       lensTypes,
       lensCoatings,
     });

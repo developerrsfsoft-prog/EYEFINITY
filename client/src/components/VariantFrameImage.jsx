@@ -330,7 +330,8 @@ export default function VariantFrameImage({
       return;
     }
 
-    if (!variant || variant.is_default || !variant.color_hex) {
+    const isFrontStudioSprite = String(src || '').includes('/assets/tryon/front-');
+    if (!variant || !variant.color_hex || (variant.is_default && !isFrontStudioSprite)) {
       setResolvedSrc(src);
       setEditorialTint(null);
       return;

@@ -27,6 +27,7 @@ import {
   smoothFacePose,
 } from '../utils/eyewearOverlay';
 import PhoneQrTryOnModal from '../components/PhoneQrTryOnModal';
+import VariantFrameImage from '../components/VariantFrameImage';
 import SeoHead from '../components/SeoHead';
 
 // Compress and normalize orientation of mobile camera / gallery photos cleanly on-device
@@ -92,6 +93,7 @@ export default function VirtualTryOnPage() {
   const phoneSessionToken = searchParams.get('phoneSession') || '';
   const { addToCart, notify } = useApp();
   const [frames, setFrames] = useState([]);
+  const [tryonCat, setTryonCat] = useState('all');
   const [frameA, setFrameA] = useState(null);
   const [frameB, setFrameB] = useState(null);
   const [variantA, setVariantA] = useState(null);
@@ -1543,46 +1545,85 @@ export default function VirtualTryOnPage() {
                         </div>
                       )}
 
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+                        {[
+                          ['all', 'All'],
+                          ['mens-eyeglasses', "Men's"],
+                          ['womens-eyeglasses', "Women's"],
+                          ['kids-eyeglasses', "Kids'"],
+                          ['luxury-eyeglasses', 'Luxury'],
+                        ].map(([slugKey, label]) => (
+                          <button
+                            key={slugKey}
+                            type="button"
+                            onClick={() => setTryonCat(slugKey)}
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 600,
+                              padding: '4px 10px',
+                              borderRadius: 999,
+                              border:
+                                tryonCat === slugKey
+                                  ? '1.5px solid var(--accent)'
+                                  : '1px solid var(--border)',
+                              background:
+                                tryonCat === slugKey ? 'var(--accent-soft)' : '#fff',
+                              color: tryonCat === slugKey ? 'var(--accent)' : 'var(--ink-body)',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+
                       <div className="tryon-frame-scroll">
-                        {frames.map((f) => {
-                          const active = currentFrame?.id === f.id;
-                          return (
-                            <button
-                              key={f.id}
-                              type="button"
-                              onClick={() => {
-                                setCurrentFrame(f);
-                                setCurrentVariant(f.variants?.[0] || null);
-                              }}
-                              style={{
-                                textAlign: 'left',
-                                padding: 8,
-                                borderRadius: 4,
-                                border: active ? '2px solid var(--accent)' : '1px solid var(--border)',
-                                background: active ? 'var(--accent-soft)' : '#fff',
-                              }}
-                            >
-                              <img
-                                src={f.primary_image}
-                                alt={f.name}
-                                style={{
-                                  width: '100%',
-                                  aspectRatio: '16/10',
-                                  objectFit: 'cover',
-                                  borderRadius: 3,
-                                  marginBottom: 5,
-                                  background: '#fff',
+                        {frames
+                          .filter((f) => tryonCat === 'all' || f.category_slug === tryonCat)
+                          .map((f) => {
+                            const active = currentFrame?.id === f.id;
+                            const defaultVar = f.variants?.[0] || null;
+                            return (
+                              <button
+                                key={f.id}
+                                type="button"
+                                onClick={() => {
+                                  setCurrentFrame(f);
+                                  setCurrentVariant(defaultVar);
                                 }}
-                              />
-                              <strong style={{ fontSize: 12, display: 'block', lineHeight: 1.25 }}>
-                                {f.name}
-                              </strong>
-                              <span style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                                {f.shape_name} • {formatCAD(f.price_cad)}
-                              </span>
-                            </button>
-                          );
-                        })}
+                                style={{
+                                  textAlign: 'left',
+                                  padding: 8,
+                                  borderRadius: 4,
+                                  border: active ? '2px solid var(--accent)' : '1px solid var(--border)',
+                                  background: active ? 'var(--accent-soft)' : '#fff',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: '100%',
+                                    aspectRatio: '16/10',
+                                    borderRadius: 3,
+                                    marginBottom: 5,
+                                    background: '#fff',
+                                    overflow: 'hidden',
+                                  }}
+                                >
+                                  <VariantFrameImage
+                                    src={f.primary_image}
+                                    variant={active ? currentVariant : defaultVar}
+                                    alt={f.name}
+                                  />
+                                </div>
+                                <strong style={{ fontSize: 12, display: 'block', lineHeight: 1.25 }}>
+                                  {f.name}
+                                </strong>
+                                <span style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                                  {f.shape_name} • {formatCAD(f.price_cad)}
+                                </span>
+                              </button>
+                            );
+                          })}
                       </div>
                     </>
                   );

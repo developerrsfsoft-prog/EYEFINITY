@@ -85,7 +85,8 @@ try {
   console.log('3. Testing homepage, catalog, shape filters & search...');
   const home = await req('/api/catalog/homepage');
   assert.equal(home.status, 200);
-  assert.equal(home.json.featuredOptical.length, 4);
+  assert(home.json.featuredOptical.length >= 4);
+  assert.equal(home.json.categories.length, 4);
   assert.equal(home.json.shapes.length, 5);
   assert.equal(home.json.lensTypes.length, 4);
 
