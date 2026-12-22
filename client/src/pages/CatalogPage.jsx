@@ -51,8 +51,8 @@ export default function CatalogPage({
   const priceTierValue =
     maxPrice === '59' && !minPrice
       ? '0-59'
-      : minPrice === '59' && maxPrice === '149'
-      ? '59-149'
+      : minPrice === '60' && maxPrice === '149'
+      ? '60-149'
       : minPrice === '150' && !maxPrice
       ? '150+'
       : '';
@@ -103,8 +103,8 @@ export default function CatalogPage({
     next.delete('maxPrice');
     if (tier === '0-59') {
       next.set('maxPrice', '59');
-    } else if (tier === '59-149') {
-      next.set('minPrice', '59');
+    } else if (tier === '60-149') {
+      next.set('minPrice', '60');
       next.set('maxPrice', '149');
     } else if (tier === '150+') {
       next.set('minPrice', '150');
@@ -256,8 +256,8 @@ export default function CatalogPage({
                 aria-label="Filter by price range"
               >
                 <option value="">Any Price (CAD)</option>
-                <option value="0-59">Under C$ 59</option>
-                <option value="59-149">C$ 59 – C$ 149</option>
+                <option value="0-59">C$ 0 – C$ 59</option>
+                <option value="60-149">C$ 60 – C$ 149</option>
                 <option value="150+">Luxury (C$ 150+)</option>
               </select>
 
