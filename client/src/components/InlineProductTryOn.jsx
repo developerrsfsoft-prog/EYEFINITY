@@ -600,9 +600,148 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
         )}
       </div>
 
-      {/* Product Thumbnails:
-          - While Try-On is ACTIVE: clicking thumbnail 1/2 switches that finish/style directly ON YOUR FACE (never erases your photo!)
-          - While viewing studio photos: clicking thumbnail switches the product image */}
+      {/* Visual Finish & Color Selector Strip directly below the Main Image / Try-On Div */}
+      {product?.variants?.length > 0 && (
+        <div
+          className="card-box"
+          style={{
+            marginTop: 14,
+            padding: '14px 16px',
+            background: 'var(--bg-ivory)',
+            border: '1px solid var(--border)',
+            borderRadius: 6,
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 10,
+              flexWrap: 'wrap',
+              marginBottom: 12,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span
+                style={{
+                  width: 11,
+                  height: 11,
+                  borderRadius: '50%',
+                  backgroundColor: selectedVariant?.color_hex || '#191C1F',
+                  border: '1px solid rgba(17, 24, 28, 0.2)',
+                  flexShrink: 0,
+                }}
+              />
+              <span
+                style={{
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  letterSpacing: '0.1em',
+                  textTransform: 'uppercase',
+                  color: 'var(--ink)',
+                }}
+              >
+                Finish: {selectedVariant?.color_name || 'Default'}
+              </span>
+            </div>
+
+            <div className="swatches" style={{ gap: 7 }}>
+              {product.variants.map((v) => (
+                <button
+                  key={`dot-${v.id}`}
+                  type="button"
+                  className={`swatch-dot ${selectedVariant?.id === v.id ? 'active' : ''}`}
+                  style={{ backgroundColor: v.color_hex, width: 18, height: 18 }}
+                  onClick={() => onSelectVariant?.(v)}
+                  title={v.color_name}
+                  aria-label={`Select finish ${v.color_name}`}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: `repeat(${Math.min(4, product.variants.length)}, minmax(0, 1fr))`,
+              gap: 10,
+            }}
+          >
+            {product.variants.map((v) => {
+              const isSelected = selectedVariant?.id === v.id;
+              return (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => onSelectVariant?.(v)}
+                  title={`Try ${v.color_name}`}
+                  style={{
+                    textAlign: 'left',
+                    padding: 8,
+                    borderRadius: 6,
+                    border: isSelected ? '2px solid var(--accent)' : '1px solid var(--border)',
+                    background: '#ffffff',
+                    boxShadow: isSelected ? '0 4px 14px rgba(14, 77, 69, 0.12)' : 'none',
+                    cursor: 'pointer',
+                    transition: 'border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: '100%',
+                      aspectRatio: '16 / 10',
+                      borderRadius: 4,
+                      overflow: 'hidden',
+                      background: '#ffffff',
+                      marginBottom: 7,
+                    }}
+                  >
+                    <VariantFrameImage
+                      src={product.primary_image}
+                      variant={v}
+                      alt={`${product.name} in ${v.color_name}`}
+                    />
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      minWidth: 0,
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 10,
+                        height: 10,
+                        borderRadius: '50%',
+                        backgroundColor: v.color_hex,
+                        border: '1px solid rgba(17, 24, 28, 0.18)',
+                        flexShrink: 0,
+                      }}
+                    />
+                    <span
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: isSelected ? 600 : 500,
+                        color: isSelected ? 'var(--accent)' : 'var(--ink-body)',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {v.color_name}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Extra gallery thumbnails (shown only if product has additional alternate photos) */}
       {product.images?.length > 1 && (
         <div style={{ display: 'flex', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
           {product.images.map((img, idx) => {
