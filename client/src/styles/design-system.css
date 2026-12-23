@@ -1197,3 +1197,411 @@ button {
     letter-spacing: 0.14em;
   }
 }
+
+/* ============================================================================
+   LENSKART-STYLE 3-STEP LENS & EYE POWER DRAWER (DESKTOP + MOBILE RESPONSIVE)
+   ============================================================================ */
+@keyframes lensDrawerSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes lensDrawerSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(36px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.lens-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(15, 23, 30, 0.58);
+  backdrop-filter: blur(4px);
+  display: flex;
+  justify-content: flex-end;
+  align-items: stretch;
+}
+
+.lens-drawer-panel {
+  width: 100%;
+  max-width: 500px;
+  height: 100dvh;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  box-shadow: -14px 0 42px rgba(10, 18, 28, 0.24);
+  overflow: hidden;
+  animation: lensDrawerSlideIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.lens-drawer-handle {
+  display: none;
+  width: 42px;
+  height: 4px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  margin: 10px auto 0;
+  flex-shrink: 0;
+}
+
+.lens-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 18px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ld-card-btn {
+  width: 100%;
+  text-align: left;
+  padding: 15px 16px;
+  border-radius: 14px;
+  border: 1.5px solid #e2e8f0;
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.16s ease, background 0.18s ease;
+}
+
+.ld-card-btn:hover {
+  border-color: #94a3b8;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+  transform: translateY(-1px);
+}
+
+.ld-card-btn.is-active {
+  border-color: var(--accent);
+  background: #f3faf8;
+  box-shadow: 0 6px 20px rgba(14, 77, 69, 0.12);
+}
+
+.ld-pkg-card {
+  width: 100%;
+  position: relative;
+  text-align: left;
+  padding: 0;
+  border-radius: 14px;
+  border: 1.5px solid #e2e8f0;
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.16s ease;
+}
+
+.ld-pkg-card:hover {
+  border-color: #94a3b8;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.09);
+  transform: translateY(-1px);
+}
+
+.ld-pkg-card.is-active {
+  border-color: var(--accent);
+  box-shadow: 0 8px 24px rgba(14, 77, 69, 0.14);
+}
+
+.ld-pkg-top {
+  display: grid;
+  grid-template-columns: 98px minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px 14px 12px;
+  align-items: center;
+}
+
+.ld-pkg-top.has-ribbon {
+  padding-top: 28px;
+}
+
+.ld-pkg-bottom {
+  border-top: 1px solid #f1f5f9;
+  padding: 10px 14px;
+  background: #f8fafc;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12.5px;
+}
+
+/* Luxury Optical Form Inputs inside Eye Power Step */
+.ld-patient-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.ld-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ld-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #475569;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.ld-label-hint {
+  font-size: 10px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: #94a3b8;
+}
+
+.ld-input,
+.ld-select {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  border: 1.5px solid #d5dde5;
+  border-radius: 10px;
+  background-color: #ffffff;
+  color: #0f172a;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+  box-sizing: border-box;
+}
+
+.ld-input::placeholder {
+  color: #94a3b8;
+  font-weight: 400;
+}
+
+.ld-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 32px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 15px 15px;
+}
+
+.ld-input:focus,
+.ld-select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(14, 77, 69, 0.14);
+}
+
+.ld-input:disabled {
+  background-color: #f1f5f9;
+  border-color: #e2e8f0;
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.ld-pd-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.ld-pd-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #dbe2ea;
+  background: #ffffff;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ld-pd-chip.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.ld-toggle-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px solid #e2e8f0;
+  background: #f8fafc;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ld-toggle-switch {
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  position: relative;
+  transition: background 0.18s ease;
+  flex-shrink: 0;
+}
+
+.ld-toggle-switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.24);
+  transition: transform 0.18s ease;
+}
+
+.ld-toggle-switch.is-on {
+  background: var(--accent);
+}
+
+.ld-toggle-switch.is-on::after {
+  transform: translateX(18px);
+}
+
+.ld-eye-card {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1.5px solid #e2e8f0;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.ld-eye-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ld-eye-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #0e4d45;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ld-eye-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ld-eye-grid.has-add {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ld-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 10px;
+  width: 100%;
+}
+
+.ld-actions .btn {
+  width: 100%;
+  min-width: 0;
+  padding: 12px 14px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.lens-drawer-footer {
+  padding: 12px 20px;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: #ffffff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 600px) {
+  .lens-drawer-backdrop {
+    align-items: flex-end;
+    justify-content: center;
+  }
+  .lens-drawer-panel {
+    max-width: 100%;
+    height: 94dvh;
+    border-radius: 20px 20px 0 0;
+    animation: lensDrawerSlideUp 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .lens-drawer-handle {
+    display: block;
+  }
+  .lens-drawer-body {
+    padding: 14px 15px 20px;
+  }
+  .ld-patient-row {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .ld-pkg-top {
+    grid-template-columns: 78px minmax(0, 1fr);
+    gap: 10px;
+    padding: 12px 12px 10px;
+  }
+  .ld-pkg-top.has-ribbon {
+    padding-top: 26px;
+  }
+  .ld-eye-grid {
+    gap: 8px;
+  }
+  .ld-actions {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .lens-drawer-footer {
+    padding: 12px 15px;
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  }
+}

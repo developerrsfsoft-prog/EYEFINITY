@@ -22,14 +22,12 @@ import { apiRequest, formatCAD } from '../api/client';
 import { ADD_OPTIONS, CYL_OPTIONS, PD_OPTIONS, SPH_OPTIONS } from '../utils/lensPackages';
 import VariantFrameImage from './VariantFrameImage';
 
-/**
- * Custom crisp SVG optical lens illustrations matching the Lenskart-style
- * lens package cards (Anti-Glare, BLU Screen, Photochromic Transition, High-Index 1.67, Progressive).
- */
+const QUICK_PD_PRESETS = ['60.0', '62.0', '63.0', '64.0', '66.0'];
+
 function LensPackageGraphic({ previewKey }) {
   if (previewKey === 'blue-cut') {
     return (
-      <svg viewBox="0 0 88 66" width="76" height="58" aria-hidden="true">
+      <svg viewBox="0 0 88 66" style={{ width: '100%', maxWidth: 74, height: 'auto' }} aria-hidden="true">
         <defs>
           <linearGradient id="bluLensGrad" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#eff6ff" />
@@ -45,7 +43,7 @@ function LensPackageGraphic({ previewKey }) {
   }
   if (previewKey === 'photochromic-dark' || previewKey === 'photochromic-clear') {
     return (
-      <svg viewBox="0 0 88 66" width="76" height="58" aria-hidden="true">
+      <svg viewBox="0 0 88 66" style={{ width: '100%', maxWidth: 74, height: 'auto' }} aria-hidden="true">
         <defs>
           <linearGradient id="transLensGrad" x1="0" y1="0" x2="0.2" y2="1">
             <stop offset="0%" stopColor="#262c34" />
@@ -62,7 +60,7 @@ function LensPackageGraphic({ previewKey }) {
   }
   if (previewKey === 'high-index') {
     return (
-      <svg viewBox="0 0 88 66" width="76" height="58" aria-hidden="true">
+      <svg viewBox="0 0 88 66" style={{ width: '100%', maxWidth: 74, height: 'auto' }} aria-hidden="true">
         <defs>
           <linearGradient id="hiLensGrad" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#f5f3ff" />
@@ -79,7 +77,7 @@ function LensPackageGraphic({ previewKey }) {
   }
   if (previewKey === 'progressive') {
     return (
-      <svg viewBox="0 0 88 66" width="76" height="58" aria-hidden="true">
+      <svg viewBox="0 0 88 66" style={{ width: '100%', maxWidth: 74, height: 'auto' }} aria-hidden="true">
         <defs>
           <linearGradient id="progLensGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#fef3c7" />
@@ -96,9 +94,8 @@ function LensPackageGraphic({ previewKey }) {
       </svg>
     );
   }
-  // Default: Anti-Glare Premium
   return (
-    <svg viewBox="0 0 88 66" width="76" height="58" aria-hidden="true">
+    <svg viewBox="0 0 88 66" style={{ width: '100%', maxWidth: 74, height: 'auto' }} aria-hidden="true">
       <defs>
         <linearGradient id="arLensGrad" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor="#f8fafc" />
@@ -117,7 +114,7 @@ const POWER_TYPES = [
   {
     id: 'single_vision',
     title: 'Single Vision',
-    subtitle: 'For distance or near vision (Thin, Anti-Glare, Blue-Cut & Photochromic)',
+    subtitle: 'For distance or near vision (Anti-Glare, Blue-Cut, High-Index & Photochromic)',
     badge: 'MOST COMMON',
     icon: Eye,
   },
@@ -150,9 +147,9 @@ export default function LensSelectorDrawer({
   product,
   selectedVariant,
   lensPackages = [],
-  selectedPackageId, // 'frame-only' | package.id
+  selectedPackageId,
   onSelectPackageId,
-  rxMode, // 'rx_later' | 'zero_power' | 'manual' | 'upload'
+  rxMode,
   onChangeRxMode,
   manualRx,
   onChangeManualRx,
@@ -165,17 +162,13 @@ export default function LensSelectorDrawer({
   onAddFrameOnly,
   addingBusy = false,
 }) {
-  // 3-step Lenskart-style wizard state:
-  // step 1 = Power Type | step 2 = Lenses | step 3 = Add Power (Eye Power)
   const [step, setStep] = useState(1);
   const [powerType, setPowerType] = useState('single_vision');
-  // Sub-view inside Step 3: 'choose' | 'manual' | 'upload' | 'submit_later' | 'zero_confirm'
   const [powerSubView, setPowerSubView] = useState('choose');
   const [sameBothEyes, setSameBothEyes] = useState(false);
   const [rxUploadBusy, setRxUploadBusy] = useState(false);
   const [rxError, setRxError] = useState('');
 
-  // Reset cleanly whenever drawer opens
   useEffect(() => {
     if (!open) return undefined;
     setRxError('');
@@ -203,7 +196,6 @@ export default function LensSelectorDrawer({
     };
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Filter / order the 5 lens packages sensibly for the chosen Step 1 Power Type
   const visiblePackages = useMemo(() => {
     if (powerType === 'progressive') {
       return [
@@ -227,6 +219,9 @@ export default function LensSelectorDrawer({
       : lensPackages.find((p) => p.id === selectedPackageId) || null;
   const lensAddon = selectedPkg ? Number(selectedPkg.addonPriceCad || 0) : 0;
   const totalCad = Number((framePrice + lensAddon).toFixed(2));
+
+  const odNeedsAxis = Number(manualRx.od_cyl || 0) !== 0;
+  const osNeedsAxis = Number(manualRx.os_cyl || 0) !== 0;
 
   const handleSelectPowerType = (typeId) => {
     setRxError('');
@@ -306,15 +301,15 @@ export default function LensSelectorDrawer({
     const osAdd = sameBothEyes ? manualRx.od_add : manualRx.os_add;
 
     if (!manualRx.patient_name?.trim() || manualRx.patient_name.trim().length < 2) {
-      setRxError('Please enter your name (at least 2 characters) for the prescription.');
+      setRxError('Please enter your full name (at least 2 characters) for the prescription.');
       return;
     }
     if (Number(manualRx.od_cyl || 0) !== 0 && !manualRx.od_axis) {
-      setRxError('Please enter Right Eye (OD) AXIS (1–180) when CYL is provided.');
+      setRxError('Please enter Right Eye (OD) AXIS (1–180) because CYL is selected.');
       return;
     }
     if (Number(osCyl || 0) !== 0 && !osAxis) {
-      setRxError('Please enter Left Eye (OS) AXIS (1–180) when CYL is provided.');
+      setRxError('Please enter Left Eye (OS) AXIS (1–180) because CYL is selected.');
       return;
     }
 
@@ -338,14 +333,15 @@ export default function LensSelectorDrawer({
         method: 'POST',
         body: payload,
       });
+      const updatedManual = {
+        ...manualRx,
+        os_sph: osSph,
+        os_cyl: osCyl,
+        os_axis: osAxis,
+        os_add: osAdd,
+      };
       if (sameBothEyes) {
-        onChangeManualRx?.({
-          ...manualRx,
-          os_sph: osSph,
-          os_cyl: osCyl,
-          os_axis: osAxis,
-          os_add: osAdd,
-        });
+        onChangeManualRx?.(updatedManual);
       }
       onSavedRx?.(res.prescription);
       onChangeRxMode?.('manual');
@@ -353,7 +349,7 @@ export default function LensSelectorDrawer({
         await onAddConfigured?.({
           overrideRxMode: 'manual',
           overrideSavedRx: res.prescription,
-          overrideManualRx: { ...manualRx, os_sph: osSph, os_cyl: osCyl, os_axis: osAxis, os_add: osAdd },
+          overrideManualRx: updatedManual,
         });
       } else {
         onClose?.();
@@ -390,65 +386,54 @@ export default function LensSelectorDrawer({
       role="dialog"
       aria-modal="true"
       aria-label="Select Lenses and Eye Power"
+      className="lens-drawer-backdrop"
       onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 1200,
-        background: 'rgba(15, 23, 30, 0.56)',
-        backdropFilter: 'blur(3px)',
-        display: 'flex',
-        justifyContent: 'flex-end',
-      }}
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: '100%',
-          maxWidth: 490,
-          height: '100%',
-          background: '#ffffff',
-          display: 'flex',
-          flexDirection: 'column',
-          boxShadow: '-12px 0 40px rgba(10, 18, 28, 0.24)',
-        }}
-      >
-        {/* Top Bar with Back Arrow, Step Title & Close */}
+      <div className="lens-drawer-panel" onClick={(e) => e.stopPropagation()}>
+        {/* Mobile bottom-sheet handle */}
+        <div className="lens-drawer-handle" aria-hidden="true" />
+
+        {/* Top Bar with Back Arrow, Title & Close */}
         <div
           style={{
-            padding: '15px 20px 10px',
+            padding: '14px 18px 10px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 10,
+            flexShrink: 0,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
             <button
               type="button"
               onClick={handleBack}
               aria-label="Go back"
               style={{
-                width: 32,
-                height: 32,
-                borderRadius: 6,
-                border: '1px solid var(--border)',
+                width: 34,
+                height: 34,
+                borderRadius: 8,
+                border: '1px solid #e2e8f0',
                 background: '#fff',
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 cursor: 'pointer',
+                flexShrink: 0,
               }}
             >
               <ArrowLeft size={15} />
             </button>
             <h2
               style={{
-                fontSize: 18,
+                fontSize: 17.5,
                 fontWeight: 700,
                 margin: 0,
-                color: 'var(--ink)',
+                color: '#0f172a',
                 letterSpacing: '-0.01em',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
               }}
             >
               {headerTitle}
@@ -460,30 +445,30 @@ export default function LensSelectorDrawer({
             onClick={onClose}
             aria-label="Close lens selector"
             style={{
-              width: 32,
-              height: 32,
+              width: 34,
+              height: 34,
               borderRadius: '50%',
-              border: '1px solid var(--border)',
+              border: '1px solid #e2e8f0',
               background: '#fff',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
               cursor: 'pointer',
+              flexShrink: 0,
             }}
           >
             <X size={16} />
           </button>
         </div>
 
-        {/* Exact Lenskart-Style 3-Step Progress Stepper: 1. Power Type -> 2. Lenses -> 3. Add Power */}
-        <div style={{ padding: '6px 20px 0', borderBottom: '1px solid var(--border)' }}>
+        {/* 3-Step Progress Stepper: 1. Power Type -> 2. Lenses -> 3. Add Power */}
+        <div style={{ padding: '4px 18px 0', borderBottom: '1px solid #e2e8f0', flexShrink: 0 }}>
           <div
             style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(3, 1fr)',
               textAlign: 'center',
               paddingBottom: 10,
-              position: 'relative',
             }}
           >
             {[
@@ -493,7 +478,10 @@ export default function LensSelectorDrawer({
             ].map((s) => {
               const isDone = step > s.num;
               const isCurrent = step === s.num;
-              const canJump = s.num === 1 || (s.num === 2 && powerType !== 'frame_only') || (s.num === 3 && Boolean(selectedPkg));
+              const canJump =
+                s.num === 1 ||
+                (s.num === 2 && powerType !== 'frame_only') ||
+                (s.num === 3 && Boolean(selectedPkg));
               return (
                 <button
                   key={s.num}
@@ -502,7 +490,13 @@ export default function LensSelectorDrawer({
                   onClick={() => {
                     if (!canJump) return;
                     setRxError('');
-                    if (s.num === 3) setPowerSubView(powerType === 'zero_power' && selectedPkg?.supportsZeroPower ? 'zero_confirm' : 'choose');
+                    if (s.num === 3) {
+                      setPowerSubView(
+                        powerType === 'zero_power' && selectedPkg?.supportsZeroPower
+                          ? 'zero_confirm'
+                          : 'choose'
+                      );
+                    }
                     setStep(s.num);
                   }}
                   style={{
@@ -514,7 +508,7 @@ export default function LensSelectorDrawer({
                     flexDirection: 'column',
                     alignItems: 'center',
                     gap: 4,
-                    opacity: isCurrent || isDone ? 1 : 0.52,
+                    opacity: isCurrent || isDone ? 1 : 0.5,
                   }}
                 >
                   <span
@@ -537,7 +531,7 @@ export default function LensSelectorDrawer({
                     style={{
                       fontSize: 12,
                       fontWeight: isCurrent ? 700 : 500,
-                      color: isCurrent ? '#0f172a' : 'var(--ink-muted)',
+                      color: isCurrent ? '#0f172a' : '#64748b',
                     }}
                   >
                     {s.label}
@@ -546,8 +540,7 @@ export default function LensSelectorDrawer({
               );
             })}
           </div>
-          {/* Bottom Active Step Progress Bar */}
-          <div style={{ height: 3, background: '#e5e7eb', margin: '0 -20px', overflow: 'hidden' }}>
+          <div style={{ height: 3, background: '#e5e7eb', margin: '0 -18px', overflow: 'hidden' }}>
             <div
               style={{
                 height: '100%',
@@ -559,24 +552,25 @@ export default function LensSelectorDrawer({
           </div>
         </div>
 
-        {/* Compact Live Frame + Active Lens Preview Strip */}
+        {/* Live Frame + Selected Lens Summary Strip */}
         <div
           style={{
-            padding: '10px 20px',
+            padding: '10px 18px',
             background: 'var(--bg-ivory)',
-            borderBottom: '1px solid var(--border)',
+            borderBottom: '1px solid #e2e8f0',
             display: 'flex',
             alignItems: 'center',
             gap: 12,
+            flexShrink: 0,
           }}
         >
           <div
             style={{
-              width: 82,
+              width: 74,
               aspectRatio: '16 / 10',
               background: '#fff',
-              border: '1px solid var(--border)',
-              borderRadius: 6,
+              border: '1px solid #e2e8f0',
+              borderRadius: 8,
               overflow: 'hidden',
               flexShrink: 0,
             }}
@@ -590,14 +584,31 @@ export default function LensSelectorDrawer({
             />
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontWeight: 600, fontSize: 13.5, color: 'var(--ink)' }}>
+            <div
+              style={{
+                fontWeight: 700,
+                fontSize: 13.5,
+                color: '#0f172a',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
               {product.name} • {selectedVariant?.color_name || 'Default'}
             </div>
-            <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <div
+              style={{
+                fontSize: 11.5,
+                color: '#64748b',
+                marginTop: 2,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                flexWrap: 'wrap',
+              }}
+            >
               <span>
-                {selectedPkg
-                  ? `Frame + ${selectedPkg.name}`
-                  : `Frame Only (${formatCAD(framePrice)})`}
+                {selectedPkg ? `Frame + ${selectedPkg.name}` : `Frame Only (${formatCAD(framePrice)})`}
               </span>
               {selectedPkg?.isPhotochromic && (
                 <button
@@ -606,11 +617,11 @@ export default function LensSelectorDrawer({
                   style={{
                     fontSize: 10.5,
                     fontWeight: 600,
-                    padding: '1px 7px',
+                    padding: '2px 8px',
                     borderRadius: 999,
-                    border: '1px solid var(--border-strong)',
+                    border: '1px solid #cbd5e1',
                     background: photochromicDark ? '#18242e' : '#ffffff',
-                    color: photochromicDark ? '#ffffff' : 'var(--ink)',
+                    color: photochromicDark ? '#ffffff' : '#0f172a',
                     cursor: 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -624,28 +635,19 @@ export default function LensSelectorDrawer({
             </div>
           </div>
           <div style={{ textAlign: 'right', flexShrink: 0 }}>
-            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)' }}>
+            <div style={{ fontSize: 15.5, fontWeight: 800, color: '#0f172a' }}>
               {formatCAD(totalCad)}
             </div>
           </div>
         </div>
 
-        {/* Scrollable Step Body */}
-        <div
-          style={{
-            flex: 1,
-            overflowY: 'auto',
-            padding: '18px 20px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12,
-          }}
-        >
-          {/* ================= STEP 1: SELECT POWER TYPE ================= */}
+        {/* Scrollable Step Content (ZERO horizontal overflow!) */}
+        <div className="lens-drawer-body">
+          {/* ================= STEP 1: POWER TYPE ================= */}
           {step === 1 && (
             <>
-              <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginBottom: 2 }}>
-                Choose how you want to use your <strong>{product.name}</strong> frames:
+              <div style={{ fontSize: 13, color: '#475569' }}>
+                Choose how you want to wear your <strong>{product.name}</strong> frames:
               </div>
 
               {POWER_TYPES.map((pt) => {
@@ -655,26 +657,14 @@ export default function LensSelectorDrawer({
                   <button
                     key={pt.id}
                     type="button"
+                    className={`ld-card-btn ${isSelected ? 'is-active' : ''}`}
                     onClick={() => handleSelectPowerType(pt.id)}
-                    style={{
-                      textAlign: 'left',
-                      padding: '15px 16px',
-                      borderRadius: 12,
-                      border: isSelected ? '2px solid var(--accent)' : '1px solid #e2e8f0',
-                      background: isSelected ? '#f4fbf9' : '#ffffff',
-                      boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 14,
-                      transition: 'border-color 0.16s ease, box-shadow 0.16s ease',
-                    }}
                   >
                     <div
                       style={{
-                        width: 46,
-                        height: 46,
-                        borderRadius: 10,
+                        width: 44,
+                        height: 44,
+                        borderRadius: 11,
                         background: isSelected ? 'var(--accent)' : '#f1f5f9',
                         color: isSelected ? '#ffffff' : 'var(--accent)',
                         display: 'inline-flex',
@@ -683,11 +673,11 @@ export default function LensSelectorDrawer({
                         flexShrink: 0,
                       }}
                     >
-                      <Icon size={21} />
+                      <Icon size={20} />
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                        <span style={{ fontWeight: 700, fontSize: 15, color: 'var(--ink)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 700, fontSize: 14.5, color: '#0f172a' }}>
                           {pt.title}
                         </span>
                         <span
@@ -697,7 +687,7 @@ export default function LensSelectorDrawer({
                           {pt.badge}
                         </span>
                       </div>
-                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 3, lineHeight: 1.4 }}>
+                      <div style={{ fontSize: 12, color: '#64748b', marginTop: 3, lineHeight: 1.4 }}>
                         {pt.subtitle}
                       </div>
                     </div>
@@ -720,41 +710,35 @@ export default function LensSelectorDrawer({
                 );
               })}
 
-              {/* Instant Frame-Only Confirmation Box when Frame Only is selected */}
               {powerType === 'frame_only' && (
                 <div
                   style={{
-                    marginTop: 6,
-                    padding: '15px 16px',
-                    borderRadius: 10,
+                    marginTop: 4,
+                    padding: 15,
+                    borderRadius: 14,
                     background: 'var(--bg-ivory)',
-                    border: '1px solid var(--border)',
+                    border: '1.5px solid #e2e8f0',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: 10,
+                    gap: 12,
                   }}
                 >
-                  <div style={{ fontSize: 13, color: 'var(--ink-body)' }}>
-                    <strong>Frame Only Selected:</strong> Includes clear non-prescription demo
-                    lenses for <strong>{formatCAD(framePrice)}</strong>.
+                  <div style={{ fontSize: 13, color: '#334155' }}>
+                    <strong>Frame Only Selected:</strong> Clear non-prescription demo lenses for{' '}
+                    <strong>{formatCAD(framePrice)}</strong>.
                   </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="btn btn-outline btn-sm"
-                      onClick={onClose}
-                      style={{ flex: 1 }}
-                    >
+                  <div className="ld-actions">
+                    <button type="button" className="btn btn-outline" onClick={onClose}>
                       Keep on Page
                     </button>
                     <button
                       type="button"
-                      className="btn btn-primary btn-sm"
+                      className="btn btn-primary"
                       disabled={addingBusy}
                       onClick={onAddFrameOnly}
-                      style={{ flex: 1.3 }}
                     >
-                      <ShoppingBag size={14} /> {addingBusy ? 'Adding...' : `Add Frame Only — ${formatCAD(framePrice)}`}
+                      <ShoppingBag size={14} />{' '}
+                      {addingBusy ? 'Adding...' : `Add Frame Only — ${formatCAD(framePrice)}`}
                     </button>
                   </div>
                 </div>
@@ -762,7 +746,7 @@ export default function LensSelectorDrawer({
             </>
           )}
 
-          {/* ================= STEP 2: CHOOSE LENS PACKAGE (Matches Screenshot 2!) ================= */}
+          {/* ================= STEP 2: CHOOSE LENS PACKAGE ================= */}
           {step === 2 && (
             <>
               {visiblePackages.map((pkg) => {
@@ -774,21 +758,8 @@ export default function LensSelectorDrawer({
                   <button
                     key={pkg.id}
                     type="button"
+                    className={`ld-pkg-card ${isSelected ? 'is-active' : ''}`}
                     onClick={() => handleSelectLensPackage(pkg)}
-                    style={{
-                      position: 'relative',
-                      textAlign: 'left',
-                      padding: 0,
-                      borderRadius: 12,
-                      border: isSelected ? '2px solid var(--accent)' : '1px solid #e2e8f0',
-                      background: '#ffffff',
-                      boxShadow: isSelected
-                        ? '0 8px 22px rgba(14, 77, 69, 0.14)'
-                        : '0 2px 8px rgba(15, 23, 42, 0.05)',
-                      overflow: 'hidden',
-                      cursor: 'pointer',
-                      transition: 'border-color 0.16s ease, box-shadow 0.16s ease',
-                    }}
                   >
                     {showRibbon && (
                       <div
@@ -811,16 +782,7 @@ export default function LensSelectorDrawer({
                       </div>
                     )}
 
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: '104px 1fr',
-                        gap: 12,
-                        padding: showRibbon ? '26px 14px 12px' : '14px 14px 12px',
-                        alignItems: 'center',
-                      }}
-                    >
-                      {/* Left: Custom Lens SVG + Warranty */}
+                    <div className={`ld-pkg-top ${showRibbon ? 'has-ribbon' : ''}`}>
                       <div
                         style={{
                           display: 'flex',
@@ -833,20 +795,26 @@ export default function LensSelectorDrawer({
                         <LensPackageGraphic previewKey={pkg.previewKey} />
                         <div
                           style={{
-                            fontSize: 10.5,
+                            fontSize: 10,
                             fontWeight: 600,
                             color: '#1e293b',
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: 3,
+                            lineHeight: 1.2,
                           }}
                         >
-                          <ShieldCheck size={12} color="var(--accent)" />
-                          {pkg.warranty.replace(' Optical Warranty', ' Warranty').replace(' Coating Warranty', ' Warranty').replace(' Adaptive Warranty', ' Warranty').replace(' Adaptation Warranty', ' Warranty')}
+                          <ShieldCheck size={11} color="var(--accent)" style={{ flexShrink: 0 }} />
+                          <span>
+                            {pkg.warranty
+                              .replace(' Optical Warranty', ' Warranty')
+                              .replace(' Coating Warranty', ' Warranty')
+                              .replace(' Adaptive Warranty', ' Warranty')
+                              .replace(' Adaptation Warranty', ' Warranty')}
+                          </span>
                         </div>
                       </div>
 
-                      {/* Right: Title, Arrow, Bulleted Specs, Index & Power Points */}
                       <div style={{ minWidth: 0 }}>
                         <div
                           style={{
@@ -854,10 +822,10 @@ export default function LensSelectorDrawer({
                             justifyContent: 'space-between',
                             alignItems: 'center',
                             gap: 8,
-                            marginBottom: 6,
+                            marginBottom: 4,
                           }}
                         >
-                          <span style={{ fontWeight: 700, fontSize: 15, color: '#0f172a' }}>
+                          <span style={{ fontWeight: 700, fontSize: 14.5, color: '#0f172a' }}>
                             {pkg.name}
                           </span>
                           <span
@@ -883,6 +851,7 @@ export default function LensSelectorDrawer({
                             fontWeight: 600,
                             color: 'var(--accent)',
                             marginBottom: 6,
+                            lineHeight: 1.35,
                           }}
                         >
                           {pkg.indexLabel} • {pkg.powerRange}
@@ -917,27 +886,16 @@ export default function LensSelectorDrawer({
                       </div>
                     </div>
 
-                    {/* Bottom Price Row matching Screenshot 2 ("Frame + Lens: C$ XX.00") */}
-                    <div
-                      style={{
-                        borderTop: '1px solid #f1f5f9',
-                        padding: '9px 14px',
-                        background: '#fafbfc',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        fontSize: 12.5,
-                      }}
-                    >
+                    <div className="ld-pkg-bottom">
                       <span style={{ color: '#475569', fontWeight: 500 }}>
                         Frame + Lens{' '}
                         <span style={{ color: '#94a3b8', fontSize: 11 }}>
-                          (+{formatCAD(pkg.addonPriceCad)} lenses)
+                          (+{formatCAD(pkg.addonPriceCad)})
                         </span>
                       </span>
-                      <span style={{ fontWeight: 700, color: '#0f172a', fontSize: 13.5 }}>
+                      <span style={{ fontWeight: 700, color: '#0f172a', fontSize: 13 }}>
                         {formatCAD(combinedTotal)}{' '}
-                        <span style={{ color: 'var(--accent)', fontWeight: 600, fontSize: 11.5 }}>
+                        <span style={{ color: 'var(--accent)', fontWeight: 600, fontSize: 11 }}>
                           | UV400 Included
                         </span>
                       </span>
@@ -948,16 +906,17 @@ export default function LensSelectorDrawer({
             </>
           )}
 
-          {/* ================= STEP 3: EYE POWER / ADD POWER (Matches Screenshot 3!) ================= */}
+          {/* ================= STEP 3: EYE POWER / ADD POWER ================= */}
           {step === 3 && selectedPkg && (
             <>
               {rxError && (
                 <div
                   className="alert alert-error"
                   style={{
-                    padding: '9px 12px',
+                    padding: '10px 12px',
                     fontSize: 12.5,
-                    marginBottom: 4,
+                    marginBottom: 2,
+                    borderRadius: 10,
                     display: 'flex',
                     alignItems: 'center',
                     gap: 8,
@@ -968,39 +927,27 @@ export default function LensSelectorDrawer({
                 </div>
               )}
 
-              {/* Step 3A: Main "Eye Power" Choice Cards (EXACT Screenshot 3 layout!) */}
+              {/* Step 3A: Choose Eye Power Method */}
               {powerSubView === 'choose' && (
                 <>
-                  <div style={{ fontWeight: 700, fontSize: 16, color: '#0f172a', marginTop: 2 }}>
+                  <div style={{ fontWeight: 700, fontSize: 15.5, color: '#0f172a', marginTop: 2 }}>
                     I know my power
                   </div>
 
-                  {/* Card 1: Enter Power Manually */}
                   <button
                     type="button"
+                    className="ld-card-btn"
                     onClick={() => {
                       setRxError('');
                       onChangeRxMode?.('manual');
                       setPowerSubView('manual');
                     }}
-                    style={{
-                      textAlign: 'left',
-                      padding: '15px 16px',
-                      borderRadius: 12,
-                      border: '1px solid #e2e8f0',
-                      background: '#ffffff',
-                      boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 14,
-                    }}
                   >
                     <div
                       style={{
-                        width: 54,
-                        height: 54,
-                        borderRadius: 10,
+                        width: 48,
+                        height: 48,
+                        borderRadius: 12,
                         background: '#f8fafc',
                         border: '1px solid #e2e8f0',
                         display: 'inline-flex',
@@ -1010,13 +957,13 @@ export default function LensSelectorDrawer({
                         color: '#0f172a',
                       }}
                     >
-                      <FileText size={24} />
+                      <FileText size={22} />
                     </div>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontWeight: 700, fontSize: 15, color: '#0f172a' }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: 14.5, color: '#0f172a' }}>
                         Enter Power Manually
                       </div>
-                      <div style={{ fontSize: 12.5, color: '#64748b', marginTop: 2 }}>
+                      <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
                         Input your latest eye prescription (OD / OS • SPH, CYL, AXIS, PD)
                       </div>
                       {savedRx?.submission_method === 'manual' && (
@@ -1028,32 +975,20 @@ export default function LensSelectorDrawer({
                     <ChevronRight size={18} color="#64748b" />
                   </button>
 
-                  {/* Card 2: Upload Prescription */}
                   <button
                     type="button"
+                    className="ld-card-btn"
                     onClick={() => {
                       setRxError('');
                       onChangeRxMode?.('upload');
                       setPowerSubView('upload');
                     }}
-                    style={{
-                      textAlign: 'left',
-                      padding: '15px 16px',
-                      borderRadius: 12,
-                      border: '1px solid #e2e8f0',
-                      background: '#ffffff',
-                      boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 14,
-                    }}
                   >
                     <div
                       style={{
-                        width: 54,
-                        height: 54,
-                        borderRadius: 10,
+                        width: 48,
+                        height: 48,
+                        borderRadius: 12,
                         background: '#f8fafc',
                         border: '1px solid #e2e8f0',
                         display: 'inline-flex',
@@ -1063,13 +998,13 @@ export default function LensSelectorDrawer({
                         color: 'var(--accent)',
                       }}
                     >
-                      <Upload size={24} />
+                      <Upload size={22} />
                     </div>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontWeight: 700, fontSize: 15, color: '#0f172a' }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: 14.5, color: '#0f172a' }}>
                         Upload Prescription
                       </div>
-                      <div style={{ fontSize: 12.5, color: '#64748b', marginTop: 2 }}>
+                      <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
                         Upload an image or PDF of your eye prescription
                       </div>
                       {savedRx?.original_filename && (
@@ -1081,32 +1016,20 @@ export default function LensSelectorDrawer({
                     <ChevronRight size={18} color="#64748b" />
                   </button>
 
-                  <div style={{ fontWeight: 700, fontSize: 16, color: '#0f172a', marginTop: 12 }}>
+                  <div style={{ fontWeight: 700, fontSize: 15.5, color: '#0f172a', marginTop: 10 }}>
                     I don&apos;t know my power
                   </div>
 
-                  {/* Card 3: Submit Later */}
                   <button
                     type="button"
+                    className="ld-card-btn"
                     onClick={() => handleChooseSubmitLater(false)}
-                    style={{
-                      textAlign: 'left',
-                      padding: '15px 16px',
-                      borderRadius: 12,
-                      border: '1px solid #e2e8f0',
-                      background: '#ffffff',
-                      boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 14,
-                    }}
                   >
                     <div
                       style={{
-                        width: 54,
-                        height: 54,
-                        borderRadius: 10,
+                        width: 48,
+                        height: 48,
+                        borderRadius: 12,
                         background: '#ecfdf5',
                         border: '1px solid #a7f3d0',
                         display: 'inline-flex',
@@ -1116,13 +1039,13 @@ export default function LensSelectorDrawer({
                         color: 'var(--accent)',
                       }}
                     >
-                      <Headphones size={24} />
+                      <Headphones size={22} />
                     </div>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontWeight: 700, fontSize: 15, color: '#0f172a' }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: 14.5, color: '#0f172a' }}>
                         Submit Later
                       </div>
-                      <div style={{ fontSize: 12.5, color: '#64748b', marginTop: 2 }}>
+                      <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
                         Our optical specialists will verify your power after checkout
                       </div>
                     </div>
@@ -1132,29 +1055,19 @@ export default function LensSelectorDrawer({
                   {selectedPkg.supportsZeroPower && (
                     <button
                       type="button"
+                      className="ld-card-btn"
+                      style={{ borderStyle: 'dashed', borderColor: 'var(--accent)', background: '#f4fbf9' }}
                       onClick={() => {
                         onChangeRxMode?.('zero_power');
                         setPowerSubView('zero_confirm');
                       }}
-                      style={{
-                        textAlign: 'left',
-                        padding: '13px 16px',
-                        borderRadius: 12,
-                        border: '1px dashed var(--accent)',
-                        background: '#f4fbf9',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 10,
-                      }}
                     >
-                      <div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--accent)' }}>
                           Use Zero Power (0.00 Plano — No Rx Needed)
                         </div>
-                        <div style={{ fontSize: 12, color: '#475569' }}>
-                          Keep full {selectedPkg.name} protection without prescription magnification
+                        <div style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>
+                          Full {selectedPkg.name} protection without prescription magnification
                         </div>
                       </div>
                       <ChevronRight size={16} color="var(--accent)" />
@@ -1163,17 +1076,18 @@ export default function LensSelectorDrawer({
                 </>
               )}
 
-              {/* Step 3B: Enter Power Manually (OD / OS Table) */}
+              {/* Step 3B: Luxury Responsive Manual Eye Power Entry */}
               {powerSubView === 'manual' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 125px', gap: 10 }}>
-                    <div>
-                      <label style={{ fontSize: 11.5, fontWeight: 600, display: 'block', marginBottom: 4 }}>
-                        Patient Name *
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <div className="ld-patient-row">
+                    <div className="ld-field">
+                      <label className="ld-label" htmlFor="ld-patient-name">
+                        Patient Full Name *
                       </label>
                       <input
+                        id="ld-patient-name"
                         type="text"
-                        className="form-input"
+                        className="ld-input"
                         placeholder="e.g. Ayesha Khan"
                         value={manualRx.patient_name}
                         onChange={(e) =>
@@ -1181,12 +1095,15 @@ export default function LensSelectorDrawer({
                         }
                       />
                     </div>
-                    <div>
-                      <label style={{ fontSize: 11.5, fontWeight: 600, display: 'block', marginBottom: 4 }}>
-                        PD (mm)
+
+                    <div className="ld-field">
+                      <label className="ld-label" htmlFor="ld-pd-select">
+                        <span>PD (mm)</span>
+                        <span className="ld-label-hint">Avg 63</span>
                       </label>
                       <select
-                        className="form-select"
+                        id="ld-pd-select"
+                        className="ld-select"
                         value={manualRx.pd_single}
                         onChange={(e) =>
                           onChangeManualRx?.({ ...manualRx, pd_single: e.target.value })
@@ -1201,100 +1118,138 @@ export default function LensSelectorDrawer({
                     </div>
                   </div>
 
-                  <label
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      fontSize: 12.5,
-                      fontWeight: 500,
-                      color: '#334155',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={sameBothEyes}
-                      onChange={(e) => setSameBothEyes(e.target.checked)}
-                    />
-                    I have the same power in both eyes
-                  </label>
-
-                  {/* Right Eye (OD) */}
-                  <div
-                    style={{
-                      padding: 12,
-                      borderRadius: 10,
-                      border: '1px solid #e2e8f0',
-                      background: '#f8fafc',
-                    }}
-                  >
-                    <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--accent)', marginBottom: 8 }}>
-                      {sameBothEyes ? 'BOTH EYES (OD & OS)' : 'RIGHT EYE (OD)'}
+                  {/* Quick 1-Tap PD Presets */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 11, fontWeight: 600, color: '#64748b' }}>
+                      Quick PD presets:
+                    </span>
+                    <div className="ld-pd-chips">
+                      {QUICK_PD_PRESETS.map((pdVal) => (
+                        <button
+                          key={pdVal}
+                          type="button"
+                          className={`ld-pd-chip ${manualRx.pd_single === pdVal ? 'is-active' : ''}`}
+                          onClick={() => onChangeManualRx?.({ ...manualRx, pd_single: pdVal })}
+                        >
+                          {pdVal}
+                        </button>
+                      ))}
                     </div>
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: selectedPkg.needsAddPower
-                          ? 'repeat(4, minmax(0, 1fr))'
-                          : 'repeat(3, minmax(0, 1fr))',
-                        gap: 8,
-                      }}
-                    >
-                      <div>
-                        <label style={{ fontSize: 11, color: '#64748b', display: 'block', marginBottom: 3 }}>SPH</label>
+                  </div>
+
+                  {/* Modern Toggle Switch Card for "Same power in both eyes" */}
+                  <div
+                    role="switch"
+                    aria-checked={sameBothEyes}
+                    tabIndex={0}
+                    className="ld-toggle-card"
+                    onClick={() => setSameBothEyes((v) => !v)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSameBothEyes((v) => !v);
+                      }
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: 13.5, fontWeight: 600, color: '#0f172a' }}>
+                        Same power in both eyes
+                      </div>
+                      <div style={{ fontSize: 11.5, color: '#64748b' }}>
+                        Apply your Right Eye (OD) numbers automatically to Left Eye (OS)
+                      </div>
+                    </div>
+                    <span className={`ld-toggle-switch ${sameBothEyes ? 'is-on' : ''}`} />
+                  </div>
+
+                  {/* Right Eye (OD) Card */}
+                  <div className="ld-eye-card">
+                    <div className="ld-eye-head">
+                      <span className="ld-eye-pill">
+                        <Eye size={12} /> {sameBothEyes ? 'Both Eyes (OD & OS)' : 'Right Eye (OD)'}
+                      </span>
+                      <span style={{ fontSize: 11, color: '#64748b' }}>
+                        {selectedPkg.indexLabel}
+                      </span>
+                    </div>
+
+                    <div className={`ld-eye-grid ${selectedPkg.needsAddPower ? 'has-add' : ''}`}>
+                      <div className="ld-field">
+                        <label className="ld-label">
+                          <span>SPH</span>
+                          <span className="ld-label-hint">Power</span>
+                        </label>
                         <select
-                          className="form-select"
+                          className="ld-select"
                           value={manualRx.od_sph}
                           onChange={(e) =>
                             onChangeManualRx?.({ ...manualRx, od_sph: e.target.value })
                           }
                         >
                           {SPH_OPTIONS.map((v) => (
-                            <option key={`od-sph-${v}`} value={v}>{v}</option>
+                            <option key={`od-sph-${v}`} value={v}>
+                              {v}
+                            </option>
                           ))}
                         </select>
                       </div>
-                      <div>
-                        <label style={{ fontSize: 11, color: '#64748b', display: 'block', marginBottom: 3 }}>CYL</label>
+
+                      <div className="ld-field">
+                        <label className="ld-label">
+                          <span>CYL</span>
+                          <span className="ld-label-hint">Astig.</span>
+                        </label>
                         <select
-                          className="form-select"
+                          className="ld-select"
                           value={manualRx.od_cyl}
                           onChange={(e) =>
                             onChangeManualRx?.({ ...manualRx, od_cyl: e.target.value })
                           }
                         >
                           {CYL_OPTIONS.map((v) => (
-                            <option key={`od-cyl-${v}`} value={v}>{v}</option>
+                            <option key={`od-cyl-${v}`} value={v}>
+                              {v}
+                            </option>
                           ))}
                         </select>
                       </div>
-                      <div>
-                        <label style={{ fontSize: 11, color: '#64748b', display: 'block', marginBottom: 3 }}>AXIS</label>
+
+                      <div className="ld-field">
+                        <label className="ld-label">
+                          <span>AXIS</span>
+                          <span className="ld-label-hint">1–180</span>
+                        </label>
                         <input
                           type="number"
                           min="1"
                           max="180"
-                          placeholder="1-180"
-                          className="form-input"
-                          value={manualRx.od_axis}
+                          disabled={!odNeedsAxis}
+                          placeholder={odNeedsAxis ? 'e.g. 90' : 'Optional'}
+                          className="ld-input"
+                          value={odNeedsAxis ? manualRx.od_axis : ''}
                           onChange={(e) =>
                             onChangeManualRx?.({ ...manualRx, od_axis: e.target.value })
                           }
                         />
                       </div>
+
                       {selectedPkg.needsAddPower && (
-                        <div>
-                          <label style={{ fontSize: 11, color: '#64748b', display: 'block', marginBottom: 3 }}>ADD</label>
+                        <div className="ld-field">
+                          <label className="ld-label">
+                            <span>ADD</span>
+                            <span className="ld-label-hint">Reading</span>
+                          </label>
                           <select
-                            className="form-select"
+                            className="ld-select"
                             value={manualRx.od_add}
                             onChange={(e) =>
                               onChangeManualRx?.({ ...manualRx, od_add: e.target.value })
                             }
                           >
                             {ADD_OPTIONS.map((v) => (
-                              <option key={`od-add-${v}`} value={v}>{v || 'None'}</option>
+                              <option key={`od-add-${v}`} value={v}>
+                                {v || 'None'}
+                              </option>
                             ))}
                           </select>
                         </div>
@@ -1302,82 +1257,93 @@ export default function LensSelectorDrawer({
                     </div>
                   </div>
 
-                  {/* Left Eye (OS) */}
+                  {/* Left Eye (OS) Card */}
                   {!sameBothEyes && (
-                    <div
-                      style={{
-                        padding: 12,
-                        borderRadius: 10,
-                        border: '1px solid #e2e8f0',
-                        background: '#f8fafc',
-                      }}
-                    >
-                      <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--accent)', marginBottom: 8 }}>
-                        LEFT EYE (OS)
+                    <div className="ld-eye-card">
+                      <div className="ld-eye-head">
+                        <span className="ld-eye-pill" style={{ background: '#eff6ff', color: '#1e40af' }}>
+                          <Eye size={12} /> Left Eye (OS)
+                        </span>
+                        <span style={{ fontSize: 11, color: '#64748b' }}>0.25 diopter steps</span>
                       </div>
-                      <div
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: selectedPkg.needsAddPower
-                            ? 'repeat(4, minmax(0, 1fr))'
-                            : 'repeat(3, minmax(0, 1fr))',
-                          gap: 8,
-                        }}
-                      >
-                        <div>
-                          <label style={{ fontSize: 11, color: '#64748b', display: 'block', marginBottom: 3 }}>SPH</label>
+
+                      <div className={`ld-eye-grid ${selectedPkg.needsAddPower ? 'has-add' : ''}`}>
+                        <div className="ld-field">
+                          <label className="ld-label">
+                            <span>SPH</span>
+                            <span className="ld-label-hint">Power</span>
+                          </label>
                           <select
-                            className="form-select"
+                            className="ld-select"
                             value={manualRx.os_sph}
                             onChange={(e) =>
                               onChangeManualRx?.({ ...manualRx, os_sph: e.target.value })
                             }
                           >
                             {SPH_OPTIONS.map((v) => (
-                              <option key={`os-sph-${v}`} value={v}>{v}</option>
+                              <option key={`os-sph-${v}`} value={v}>
+                                {v}
+                              </option>
                             ))}
                           </select>
                         </div>
-                        <div>
-                          <label style={{ fontSize: 11, color: '#64748b', display: 'block', marginBottom: 3 }}>CYL</label>
+
+                        <div className="ld-field">
+                          <label className="ld-label">
+                            <span>CYL</span>
+                            <span className="ld-label-hint">Astig.</span>
+                          </label>
                           <select
-                            className="form-select"
+                            className="ld-select"
                             value={manualRx.os_cyl}
                             onChange={(e) =>
                               onChangeManualRx?.({ ...manualRx, os_cyl: e.target.value })
                             }
                           >
                             {CYL_OPTIONS.map((v) => (
-                              <option key={`os-cyl-${v}`} value={v}>{v}</option>
+                              <option key={`os-cyl-${v}`} value={v}>
+                                {v}
+                              </option>
                             ))}
                           </select>
                         </div>
-                        <div>
-                          <label style={{ fontSize: 11, color: '#64748b', display: 'block', marginBottom: 3 }}>AXIS</label>
+
+                        <div className="ld-field">
+                          <label className="ld-label">
+                            <span>AXIS</span>
+                            <span className="ld-label-hint">1–180</span>
+                          </label>
                           <input
                             type="number"
                             min="1"
                             max="180"
-                            placeholder="1-180"
-                            className="form-input"
-                            value={manualRx.os_axis}
+                            disabled={!osNeedsAxis}
+                            placeholder={osNeedsAxis ? 'e.g. 90' : 'Optional'}
+                            className="ld-input"
+                            value={osNeedsAxis ? manualRx.os_axis : ''}
                             onChange={(e) =>
                               onChangeManualRx?.({ ...manualRx, os_axis: e.target.value })
                             }
                           />
                         </div>
+
                         {selectedPkg.needsAddPower && (
-                          <div>
-                            <label style={{ fontSize: 11, color: '#64748b', display: 'block', marginBottom: 3 }}>ADD</label>
+                          <div className="ld-field">
+                            <label className="ld-label">
+                              <span>ADD</span>
+                              <span className="ld-label-hint">Reading</span>
+                            </label>
                             <select
-                              className="form-select"
+                              className="ld-select"
                               value={manualRx.os_add}
                               onChange={(e) =>
                                 onChangeManualRx?.({ ...manualRx, os_add: e.target.value })
                               }
                             >
                               {ADD_OPTIONS.map((v) => (
-                                <option key={`os-add-${v}`} value={v}>{v || 'None'}</option>
+                                <option key={`os-add-${v}`} value={v}>
+                                  {v || 'None'}
+                                </option>
                               ))}
                             </select>
                           </div>
@@ -1386,24 +1352,23 @@ export default function LensSelectorDrawer({
                     </div>
                   )}
 
-                  <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
+                  {/* Clean Full-Width Responsive Action Buttons (ZERO overflow!) */}
+                  <div className="ld-actions" style={{ marginTop: 2 }}>
                     <button
                       type="button"
                       className="btn btn-outline"
                       disabled={rxUploadBusy || addingBusy}
                       onClick={() => handleSaveManualAndAdd(false)}
-                      style={{ flex: 1 }}
                     >
-                      {rxUploadBusy ? 'Saving...' : 'Save & Preview on Frame'}
+                      {rxUploadBusy ? 'Saving...' : 'Save & Preview'}
                     </button>
                     <button
                       type="button"
                       className="btn btn-primary"
                       disabled={rxUploadBusy || addingBusy}
                       onClick={() => handleSaveManualAndAdd(true)}
-                      style={{ flex: 1.3 }}
                     >
-                      <ShoppingBag size={15} />
+                      <ShoppingBag size={14} />
                       {rxUploadBusy || addingBusy ? 'Saving...' : `Save & Add — ${formatCAD(totalCad)}`}
                     </button>
                   </div>
@@ -1412,8 +1377,8 @@ export default function LensSelectorDrawer({
 
               {/* Step 3B: Upload Prescription File */}
               {powerSubView === 'upload' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div style={{ fontSize: 13, color: '#475569' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <div style={{ fontSize: 13, color: '#475569', lineHeight: 1.5 }}>
                     Upload a clear photo or PDF of your prescription. Stored privately for optician verification.
                   </div>
                   <label
@@ -1423,8 +1388,8 @@ export default function LensSelectorDrawer({
                       alignItems: 'center',
                       justifyContent: 'center',
                       gap: 8,
-                      padding: '26px 16px',
-                      borderRadius: 12,
+                      padding: '28px 16px',
+                      borderRadius: 14,
                       border: '2px dashed #cbd5e1',
                       background: '#f8fafc',
                       cursor: 'pointer',
@@ -1432,14 +1397,16 @@ export default function LensSelectorDrawer({
                     }}
                   >
                     <Upload size={26} color="var(--accent)" />
-                    <span style={{ fontWeight: 600, fontSize: 14, color: '#0f172a' }}>
+                    <span style={{ fontWeight: 700, fontSize: 14, color: '#0f172a' }}>
                       {rxUploadBusy
                         ? 'Uploading prescription...'
                         : savedRx?.original_filename
                         ? `Uploaded: ${savedRx.original_filename}`
-                        : 'Click to Upload Prescription (JPG, PNG, or PDF)'}
+                        : 'Tap to Upload Prescription (JPG, PNG, or PDF)'}
                     </span>
-                    <span style={{ fontSize: 11.5, color: '#64748b' }}>Max 8 MB • Encrypted private storage</span>
+                    <span style={{ fontSize: 11.5, color: '#64748b' }}>
+                      Max 8 MB • Encrypted private storage
+                    </span>
                     <input
                       type="file"
                       accept=".pdf,.jpg,.jpeg,.png"
@@ -1449,13 +1416,8 @@ export default function LensSelectorDrawer({
                   </label>
 
                   {savedRx?.original_filename && (
-                    <div style={{ display: 'flex', gap: 10 }}>
-                      <button
-                        type="button"
-                        className="btn btn-outline"
-                        onClick={onClose}
-                        style={{ flex: 1 }}
-                      >
+                    <div className="ld-actions">
+                      <button type="button" className="btn btn-outline" onClick={onClose}>
                         Apply to Frame
                       </button>
                       <button
@@ -1463,9 +1425,9 @@ export default function LensSelectorDrawer({
                         className="btn btn-primary"
                         disabled={addingBusy}
                         onClick={() => onAddConfigured?.({ overrideRxMode: 'upload' })}
-                        style={{ flex: 1.3 }}
                       >
-                        <ShoppingBag size={15} /> {addingBusy ? 'Adding...' : `Add to Bag — ${formatCAD(totalCad)}`}
+                        <ShoppingBag size={14} />{' '}
+                        {addingBusy ? 'Adding...' : `Add to Bag — ${formatCAD(totalCad)}`}
                       </button>
                     </div>
                   )}
@@ -1477,8 +1439,8 @@ export default function LensSelectorDrawer({
                 <div
                   style={{
                     padding: 16,
-                    borderRadius: 12,
-                    border: '1px solid #a7f3d0',
+                    borderRadius: 14,
+                    border: '1.5px solid #a7f3d0',
                     background: '#f0fdf9',
                     display: 'flex',
                     flexDirection: 'column',
@@ -1489,25 +1451,20 @@ export default function LensSelectorDrawer({
                     <CheckCircle2 size={18} /> Submit Prescription Later Selected
                   </div>
                   <div style={{ fontSize: 13, color: '#334155', lineHeight: 1.5 }}>
-                    Your <strong>{product.name}</strong> with <strong>{selectedPkg.name}</strong> ({selectedPkg.indexLabel}) is ready. After checkout, you can upload or email your prescription anytime before lens surfacing.
+                    Your <strong>{product.name}</strong> with <strong>{selectedPkg.name}</strong> ({selectedPkg.indexLabel}) is ready. You can upload or share your prescription anytime after checkout.
                   </div>
-                  <div style={{ display: 'flex', gap: 10 }}>
-                    <button
-                      type="button"
-                      className="btn btn-outline"
-                      onClick={onClose}
-                      style={{ flex: 1 }}
-                    >
-                      Apply to Product Page
+                  <div className="ld-actions">
+                    <button type="button" className="btn btn-outline" onClick={onClose}>
+                      Apply to Frame
                     </button>
                     <button
                       type="button"
                       className="btn btn-primary"
                       disabled={addingBusy}
                       onClick={() => handleChooseSubmitLater(true)}
-                      style={{ flex: 1.3 }}
                     >
-                      <ShoppingBag size={15} /> {addingBusy ? 'Adding...' : `Add to Bag — ${formatCAD(totalCad)}`}
+                      <ShoppingBag size={14} />{' '}
+                      {addingBusy ? 'Adding...' : `Add to Bag — ${formatCAD(totalCad)}`}
                     </button>
                   </div>
                 </div>
@@ -1518,8 +1475,8 @@ export default function LensSelectorDrawer({
                 <div
                   style={{
                     padding: 16,
-                    borderRadius: 12,
-                    border: '1px solid #bfdbfe',
+                    borderRadius: 14,
+                    border: '1.5px solid #bfdbfe',
                     background: '#eff6ff',
                     display: 'flex',
                     flexDirection: 'column',
@@ -1532,23 +1489,18 @@ export default function LensSelectorDrawer({
                   <div style={{ fontSize: 13, color: '#334155', lineHeight: 1.5 }}>
                     <strong>{product.name}</strong> with <strong>{selectedPkg.name}</strong> (Zero Power — no prescription required).
                   </div>
-                  <div style={{ display: 'flex', gap: 10 }}>
-                    <button
-                      type="button"
-                      className="btn btn-outline"
-                      onClick={onClose}
-                      style={{ flex: 1 }}
-                    >
-                      Apply to Product Page
+                  <div className="ld-actions">
+                    <button type="button" className="btn btn-outline" onClick={onClose}>
+                      Apply to Frame
                     </button>
                     <button
                       type="button"
                       className="btn btn-primary"
                       disabled={addingBusy}
                       onClick={() => onAddConfigured?.({ overrideRxMode: 'zero_power' })}
-                      style={{ flex: 1.3 }}
                     >
-                      <ShoppingBag size={15} /> {addingBusy ? 'Adding...' : `Add to Bag — ${formatCAD(totalCad)}`}
+                      <ShoppingBag size={14} />{' '}
+                      {addingBusy ? 'Adding...' : `Add to Bag — ${formatCAD(totalCad)}`}
                     </button>
                   </div>
                 </div>
@@ -1557,29 +1509,19 @@ export default function LensSelectorDrawer({
           )}
         </div>
 
-        {/* Clean Sticky Footer Bar */}
-        <div
-          style={{
-            padding: '13px 20px',
-            borderTop: '1px solid var(--border)',
-            background: '#ffffff',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 12,
-          }}
-        >
+        {/* Sticky Footer Bar */}
+        <div className="lens-drawer-footer">
           <div>
-            <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.07em' }}>
+            <div style={{ fontSize: 10.5, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.07em', fontWeight: 600 }}>
               {selectedPkg ? `Frame + ${selectedPkg.shortName}` : 'Frame Only'}
             </div>
-            <div style={{ fontSize: 19, fontWeight: 700, color: '#0f172a' }}>
+            <div style={{ fontSize: 19, fontWeight: 800, color: '#0f172a' }}>
               {formatCAD(totalCad)}
             </div>
           </div>
 
           <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 5 }}>
-            <ShieldCheck size={14} /> 100% UV400 &amp; 30-Day Fit Guarantee
+            <ShieldCheck size={14} /> 100% UV400 &amp; 30-Day Fit
           </div>
         </div>
       </div>
