@@ -462,13 +462,13 @@ export default function LensSelectorDrawer({
         </div>
 
         {/* 3-Step Progress Stepper: 1. Power Type -> 2. Lenses -> 3. Add Power */}
-        <div style={{ padding: '4px 18px 0', borderBottom: '1px solid #e2e8f0', flexShrink: 0 }}>
+        <div style={{ borderBottom: '1px solid #e2e8f0', flexShrink: 0 }}>
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(3, 1fr)',
+              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
               textAlign: 'center',
-              paddingBottom: 10,
+              padding: '4px 14px 10px',
             }}
           >
             {[
@@ -540,7 +540,7 @@ export default function LensSelectorDrawer({
               );
             })}
           </div>
-          <div style={{ height: 3, background: '#e5e7eb', margin: '0 -18px', overflow: 'hidden' }}>
+          <div style={{ height: 3, background: '#e5e7eb', width: '100%', overflow: 'hidden' }}>
             <div
               style={{
                 height: '100%',
@@ -555,18 +555,20 @@ export default function LensSelectorDrawer({
         {/* Live Frame + Selected Lens Summary Strip */}
         <div
           style={{
-            padding: '10px 18px',
+            padding: '10px 14px',
             background: 'var(--bg-ivory)',
             borderBottom: '1px solid #e2e8f0',
             display: 'flex',
             alignItems: 'center',
-            gap: 12,
+            gap: 10,
             flexShrink: 0,
+            maxWidth: '100%',
+            overflow: 'hidden',
           }}
         >
           <div
             style={{
-              width: 74,
+              width: 66,
               aspectRatio: '16 / 10',
               background: '#fff',
               border: '1px solid #e2e8f0',
@@ -587,7 +589,7 @@ export default function LensSelectorDrawer({
             <div
               style={{
                 fontWeight: 700,
-                fontSize: 13.5,
+                fontSize: 13,
                 color: '#0f172a',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
@@ -607,7 +609,7 @@ export default function LensSelectorDrawer({
                 flexWrap: 'wrap',
               }}
             >
-              <span>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
                 {selectedPkg ? `Frame + ${selectedPkg.name}` : `Frame Only (${formatCAD(framePrice)})`}
               </span>
               {selectedPkg?.isPhotochromic && (
@@ -635,7 +637,7 @@ export default function LensSelectorDrawer({
             </div>
           </div>
           <div style={{ textAlign: 'right', flexShrink: 0 }}>
-            <div style={{ fontSize: 15.5, fontWeight: 800, color: '#0f172a' }}>
+            <div style={{ fontSize: 14.5, fontWeight: 800, color: '#0f172a', whiteSpace: 'nowrap' }}>
               {formatCAD(totalCad)}
             </div>
           </div>
