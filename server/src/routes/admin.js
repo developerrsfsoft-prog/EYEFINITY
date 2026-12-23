@@ -12,6 +12,10 @@ import { sanitizeText, slugify } from '../utils/security.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
 const router = express.Router();
+router.use((_req, res, next) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+  next();
+});
 router.use(requireAdmin);
 
 // 1. Dashboard Overview KPIs & Analytics
@@ -407,6 +411,65 @@ router.delete(
   })
 );
 
+router.patch(
+  '/products/:id/toggle-visibility',
+  asyncHandler(async (req, res) => {
+    const pid = Number(req.params.id);
+    const db = getDb();
+    const existing = await db.get('SELECT id, is_visible FROM products WHERE id = ?', pid);
+    if (!existing) return res.status(404).json({ error: 'Product not found.' });
+    const nextVis = existing.is_visible ? 0 : 1;
+    await db.run(
+      "UPDATE products SET is_visible = ?, updated_at = datetime('now') WHERE id = ?",
+      nextVis,
+      pid
+    );
+    res.json({ id: pid, is_visible: Boolean(nextVis) });
+  })
+);
+
+router.delete(
+  '/products/:id/images/:imageId',
+  asyncHandler(async (req, res) => {
+    const pid = Number(req.params.id);
+    const imgId = Number(req.params.imageId);
+    const db = getDb();
+    const resDel = await db.run(
+      'DELETE FROM product_images WHERE id = ? AND product_id = ?',
+      imgId,
+      pid
+    );
+    if (!resDel.changes) return res.status(404).json({ error: 'Product image not found.' });
+    // Ensure another image becomes primary if primary was deleted
+    const remaining = await db.all(
+      'SELECT id, is_primary FROM product_images WHERE product_id = ? ORDER BY is_primary DESC, sort_order ASC',
+      pid
+    );
+    if (remaining.length && !remaining.some((r) => r.is_primary)) {
+      await db.run('UPDATE product_images SET is_primary = 1 WHERE id = ?', remaining[0].id);
+    }
+    res.json({ deleted: true });
+  })
+);
+
+router.patch(
+  '/products/:id/images/:imageId/primary',
+  asyncHandler(async (req, res) => {
+    const pid = Number(req.params.id);
+    const imgId = Number(req.params.imageId);
+    const db = getDb();
+    const exists = await db.get(
+      'SELECT id FROM product_images WHERE id = ? AND product_id = ?',
+      imgId,
+      pid
+    );
+    if (!exists) return res.status(404).json({ error: 'Product image not found.' });
+    await db.run('UPDATE product_images SET is_primary = 0 WHERE product_id = ?', pid);
+    await db.run('UPDATE product_images SET is_primary = 1 WHERE id = ?', imgId);
+    res.json({ updated: true });
+  })
+);
+
 router.post(
   '/products/:id/images',
   productImageUpload.single('image'),
@@ -456,7 +519,51 @@ router.post(
   })
 );
 
-// 3. Categories, Shapes & Lens Pricing Management
+// 3. Categories, Shapes & Lens Pricing Full CRUD
+router.get(
+  '/categories',
+  asyncHandler(async (_req, res) => {
+    const db = getDb();
+    const categories = await db.all(
+      `SELECT c.*, COUNT(p.id) AS product_count
+       FROM categories c
+       LEFT JOIN products p ON p.category_id = c.id
+       GROUP BY c.id
+       ORDER BY c.sort_order ASC, c.id ASC`
+    );
+    res.json({ categories });
+  })
+);
+
+router.post(
+  '/categories',
+  asyncHandler(async (req, res) => {
+    const name = sanitizeText(req.body?.name || '', 100);
+    if (name.length < 2) return res.status(400).json({ error: 'Category name is required.' });
+    const slug = slugify(req.body?.slug || name);
+    const db = getDb();
+    try {
+      const info = await db.run(
+        `INSERT INTO categories (name, slug, description, badge_text, starting_price_cad, image_url, sort_order, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        name,
+        slug,
+        sanitizeText(req.body?.description || '', 400),
+        sanitizeText(req.body?.badge_text || 'NEW', 40),
+        Number(req.body?.starting_price_cad || 39),
+        sanitizeText(req.body?.image_url || '/assets/images/collection-optical.jpg', 400),
+        Number(req.body?.sort_order || 99),
+        req.body?.is_active === false ? 0 : 1
+      );
+      res.status(201).json({
+        category: await db.get('SELECT * FROM categories WHERE id = ?', info.lastInsertRowid),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Could not create category (duplicate slug).' });
+    }
+  })
+);
+
 router.put(
   '/categories/:id',
   asyncHandler(async (req, res) => {
@@ -465,17 +572,165 @@ router.put(
     const existing = await db.get('SELECT * FROM categories WHERE id = ?', id);
     if (!existing) return res.status(404).json({ error: 'Category not found.' });
     await db.run(
-      `UPDATE categories SET name = ?, description = ?, badge_text = ?, starting_price_cad = ?, image_url = ?, updated_at = datetime('now') WHERE id = ?`,
+      `UPDATE categories SET name = ?, slug = ?, description = ?, badge_text = ?, starting_price_cad = ?, image_url = ?, is_active = ?, updated_at = datetime('now') WHERE id = ?`,
       sanitizeText(req.body?.name ?? existing.name, 100),
+      req.body?.slug ? slugify(req.body.slug) : existing.slug,
       sanitizeText(req.body?.description ?? existing.description, 400),
       sanitizeText(req.body?.badge_text ?? existing.badge_text, 40),
       req.body?.starting_price_cad !== undefined
         ? Number(req.body.starting_price_cad)
         : existing.starting_price_cad,
       req.body?.image_url !== undefined ? sanitizeText(req.body.image_url, 400) : existing.image_url,
+      req.body?.is_active !== undefined ? (req.body.is_active ? 1 : 0) : existing.is_active,
       id
     );
     res.json({ category: await db.get('SELECT * FROM categories WHERE id = ?', id) });
+  })
+);
+
+router.delete(
+  '/categories/:id',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const countRow = await db.get('SELECT COUNT(*) AS c FROM products WHERE category_id = ?', id);
+    if (countRow?.c > 0) {
+      return res.status(400).json({
+        error: `Cannot delete category while ${countRow.c} product(s) are assigned to it. Move or delete those products first.`,
+      });
+    }
+    const del = await db.run('DELETE FROM categories WHERE id = ?', id);
+    if (!del.changes) return res.status(404).json({ error: 'Category not found.' });
+    res.json({ deleted: true });
+  })
+);
+
+// Frame Shapes Full CRUD
+router.get(
+  '/shapes',
+  asyncHandler(async (_req, res) => {
+    const db = getDb();
+    const shapes = await db.all(
+      `SELECT fs.*, COUNT(p.id) AS product_count
+       FROM frame_shapes fs
+       LEFT JOIN products p ON p.frame_shape_id = fs.id
+       GROUP BY fs.id
+       ORDER BY fs.sort_order ASC, fs.id ASC`
+    );
+    res.json({ shapes });
+  })
+);
+
+router.post(
+  '/shapes',
+  asyncHandler(async (req, res) => {
+    const name = sanitizeText(req.body?.name || '', 80);
+    if (name.length < 2) return res.status(400).json({ error: 'Shape name is required.' });
+    const slug = slugify(req.body?.slug || name);
+    const db = getDb();
+    try {
+      const info = await db.run(
+        `INSERT INTO frame_shapes (name, slug, description, icon_key, sort_order) VALUES (?, ?, ?, ?, ?)`,
+        name,
+        slug,
+        sanitizeText(req.body?.description || '', 300),
+        sanitizeText(req.body?.icon_key || slug, 40),
+        Number(req.body?.sort_order || 99)
+      );
+      res.status(201).json({
+        shape: await db.get('SELECT * FROM frame_shapes WHERE id = ?', info.lastInsertRowid),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Could not create shape.' });
+    }
+  })
+);
+
+router.put(
+  '/shapes/:id',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = await db.get('SELECT * FROM frame_shapes WHERE id = ?', id);
+    if (!existing) return res.status(404).json({ error: 'Shape not found.' });
+    await db.run(
+      'UPDATE frame_shapes SET name = ?, description = ?, icon_key = ? WHERE id = ?',
+      sanitizeText(req.body?.name ?? existing.name, 80),
+      sanitizeText(req.body?.description ?? existing.description, 300),
+      sanitizeText(req.body?.icon_key ?? existing.icon_key, 40),
+      id
+    );
+    res.json({ shape: await db.get('SELECT * FROM frame_shapes WHERE id = ?', id) });
+  })
+);
+
+router.delete(
+  '/shapes/:id',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    await db.run('UPDATE products SET frame_shape_id = NULL WHERE frame_shape_id = ?', id);
+    const del = await db.run('DELETE FROM frame_shapes WHERE id = ?', id);
+    if (!del.changes) return res.status(404).json({ error: 'Shape not found.' });
+    res.json({ deleted: true });
+  })
+);
+
+// Lens Types & Coatings Full CRUD
+router.get(
+  '/lenses',
+  asyncHandler(async (_req, res) => {
+    const db = getDb();
+    const [ltRows, coRows] = await Promise.all([
+      db.all('SELECT * FROM lens_types ORDER BY sort_order ASC, id ASC'),
+      db.all('SELECT * FROM lens_coatings ORDER BY sort_order ASC, id ASC'),
+    ]);
+    res.json({
+      lensTypes: ltRows.map((lt) => ({
+        ...lt,
+        compatible_coatings: JSON.parse(lt.compatible_coatings_json || '[]'),
+        features: JSON.parse(lt.features_json || '[]'),
+      })),
+      lensCoatings: coRows.map((co) => ({
+        ...co,
+        compatible_lens_codes: JSON.parse(co.compatible_lens_codes_json || '[]'),
+      })),
+    });
+  })
+);
+
+router.post(
+  '/lens-types',
+  asyncHandler(async (req, res) => {
+    const name = sanitizeText(req.body?.name || '', 100);
+    if (name.length < 2) return res.status(400).json({ error: 'Lens type name is required.' });
+    const code = slugify(req.body?.code || name);
+    const db = getDb();
+    try {
+      const info = await db.run(
+        `INSERT INTO lens_types (
+          code, name, slug, category_number, short_description, detailed_description,
+          starting_price_cad, requires_prescription, is_placeholder_price,
+          compatible_coatings_json, features_json, is_active, sort_order
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 1, ?)`,
+        code,
+        name,
+        code,
+        sanitizeText(req.body?.category_number || '05', 10),
+        sanitizeText(req.body?.short_description || '', 400),
+        sanitizeText(req.body?.detailed_description || req.body?.short_description || '', 1200),
+        Number(req.body?.starting_price_cad || 79),
+        req.body?.requires_prescription === false ? 0 : 1,
+        JSON.stringify(['anti-reflective', 'scratch-resistant', 'uv400']),
+        JSON.stringify(Array.isArray(req.body?.features) ? req.body.features : []),
+        Number(req.body?.sort_order || 99)
+      );
+      res.status(201).json({
+        lensType: await db.get('SELECT * FROM lens_types WHERE id = ?', info.lastInsertRowid),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Could not create lens type.' });
+    }
   })
 );
 
@@ -487,15 +742,63 @@ router.put(
     const existing = await db.get('SELECT * FROM lens_types WHERE id = ?', id);
     if (!existing) return res.status(404).json({ error: 'Lens type not found.' });
     await db.run(
-      `UPDATE lens_types SET name = ?, short_description = ?, starting_price_cad = ?, updated_at = datetime('now') WHERE id = ?`,
+      `UPDATE lens_types SET name = ?, short_description = ?, detailed_description = ?, starting_price_cad = ?, requires_prescription = ?, is_active = ?, updated_at = datetime('now') WHERE id = ?`,
       sanitizeText(req.body?.name ?? existing.name, 100),
       sanitizeText(req.body?.short_description ?? existing.short_description, 400),
+      sanitizeText(req.body?.detailed_description ?? existing.detailed_description, 1200),
       req.body?.starting_price_cad !== undefined
         ? Number(req.body.starting_price_cad)
         : existing.starting_price_cad,
+      req.body?.requires_prescription !== undefined
+        ? req.body.requires_prescription
+          ? 1
+          : 0
+        : existing.requires_prescription,
+      req.body?.is_active !== undefined ? (req.body.is_active ? 1 : 0) : existing.is_active,
       id
     );
     res.json({ lensType: await db.get('SELECT * FROM lens_types WHERE id = ?', id) });
+  })
+);
+
+router.delete(
+  '/lens-types/:id',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const del = await db.run('DELETE FROM lens_types WHERE id = ?', Number(req.params.id));
+    if (!del.changes) return res.status(404).json({ error: 'Lens type not found.' });
+    res.json({ deleted: true });
+  })
+);
+
+router.post(
+  '/lens-coatings',
+  asyncHandler(async (req, res) => {
+    const name = sanitizeText(req.body?.name || '', 100);
+    if (name.length < 2) return res.status(400).json({ error: 'Coating name is required.' });
+    const code = slugify(req.body?.code || name);
+    const price = Number(req.body?.price_cad || 0);
+    const db = getDb();
+    try {
+      const info = await db.run(
+        `INSERT INTO lens_coatings (code, name, eyebrow, description, price_cad, price_label, is_included_free, compatible_lens_codes_json, is_active, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+        code,
+        name,
+        sanitizeText(req.body?.eyebrow || 'OPTICAL UPGRADE', 60),
+        sanitizeText(req.body?.description || '', 400),
+        price,
+        price === 0 ? 'INCLUDED FREE' : `+C$ ${price.toFixed(2)}`,
+        price === 0 ? 1 : 0,
+        JSON.stringify(['single-vision', 'progressive', 'blue-light', 'photochromic']),
+        Number(req.body?.sort_order || 99)
+      );
+      res.status(201).json({
+        lensCoating: await db.get('SELECT * FROM lens_coatings WHERE id = ?', info.lastInsertRowid),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Could not create lens coating.' });
+    }
   })
 );
 
@@ -508,8 +811,9 @@ router.put(
     if (!existing) return res.status(404).json({ error: 'Lens coating not found.' });
     const price = req.body?.price_cad !== undefined ? Number(req.body.price_cad) : existing.price_cad;
     await db.run(
-      `UPDATE lens_coatings SET name = ?, description = ?, price_cad = ?, price_label = ?, is_included_free = ?, updated_at = datetime('now') WHERE id = ?`,
+      `UPDATE lens_coatings SET name = ?, eyebrow = ?, description = ?, price_cad = ?, price_label = ?, is_included_free = ?, is_active = ?, updated_at = datetime('now') WHERE id = ?`,
       sanitizeText(req.body?.name ?? existing.name, 100),
+      sanitizeText(req.body?.eyebrow ?? existing.eyebrow, 60),
       sanitizeText(req.body?.description ?? existing.description, 400),
       price,
       sanitizeText(
@@ -517,9 +821,20 @@ router.put(
         40
       ),
       price === 0 ? 1 : 0,
+      req.body?.is_active !== undefined ? (req.body.is_active ? 1 : 0) : existing.is_active,
       id
     );
     res.json({ lensCoating: await db.get('SELECT * FROM lens_coatings WHERE id = ?', id) });
+  })
+);
+
+router.delete(
+  '/lens-coatings/:id',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const del = await db.run('DELETE FROM lens_coatings WHERE id = ?', Number(req.params.id));
+    if (!del.changes) return res.status(404).json({ error: 'Lens coating not found.' });
+    res.json({ deleted: true });
   })
 );
 
@@ -577,6 +892,18 @@ router.patch(
       id
     );
     res.json({ order: await hydrateOrderById(db, id) });
+  })
+);
+
+router.delete(
+  '/orders/:id',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    await db.run('DELETE FROM order_items WHERE order_id = ?', id);
+    const del = await db.run('DELETE FROM orders WHERE id = ?', id);
+    if (!del.changes) return res.status(404).json({ error: 'Order not found.' });
+    res.json({ deleted: true });
   })
 );
 
@@ -645,6 +972,23 @@ router.patch(
   })
 );
 
+router.delete(
+  '/prescriptions/:id',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    await db.run('UPDATE cart_items SET prescription_id = NULL WHERE prescription_id = ?', id);
+    await db.run('UPDATE order_items SET prescription_id = NULL WHERE prescription_id = ?', id);
+    await db.run(
+      'UPDATE lens_replacement_requests SET prescription_id = NULL WHERE prescription_id = ?',
+      id
+    );
+    const del = await db.run('DELETE FROM prescriptions WHERE id = ?', id);
+    if (!del.changes) return res.status(404).json({ error: 'Prescription not found.' });
+    res.json({ deleted: true });
+  })
+);
+
 // 6. Lens Replacement Requests Queue
 router.get(
   '/lens-replacements',
@@ -699,6 +1043,19 @@ router.patch(
   })
 );
 
+router.delete(
+  '/lens-replacements/:id',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const del = await db.run(
+      'DELETE FROM lens_replacement_requests WHERE id = ?',
+      Number(req.params.id)
+    );
+    if (!del.changes) return res.status(404).json({ error: 'Lens replacement request not found.' });
+    res.json({ deleted: true });
+  })
+);
+
 // 7. Customer Management
 router.get(
   '/customers',
@@ -738,6 +1095,61 @@ router.get(
     ]);
     const orders = await Promise.all(orderIds.map((r) => hydrateOrderById(db, r.id)));
     res.json({ customer, orders, addresses });
+  })
+);
+
+router.put(
+  '/customers/:userId',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const userId = Number(req.params.userId);
+    const user = await db.get("SELECT id FROM users WHERE id = ? AND role = 'customer'", userId);
+    if (!user) return res.status(404).json({ error: 'Customer not found.' });
+
+    if (req.body?.is_active !== undefined) {
+      await db.run(
+        "UPDATE users SET is_active = ?, updated_at = datetime('now') WHERE id = ?",
+        req.body.is_active ? 1 : 0,
+        userId
+      );
+    }
+    const existingProfile = await db.get('SELECT id FROM customers WHERE user_id = ?', userId);
+    if (existingProfile) {
+      await db.run(
+        `UPDATE customers SET first_name = ?, last_name = ?, phone = ?, preferred_pd = ?, updated_at = datetime('now') WHERE user_id = ?`,
+        sanitizeText(req.body?.first_name || '', 80),
+        sanitizeText(req.body?.last_name || '', 80),
+        sanitizeText(req.body?.phone || '', 40),
+        sanitizeText(req.body?.preferred_pd || '', 20),
+        userId
+      );
+    } else {
+      await db.run(
+        `INSERT INTO customers (user_id, first_name, last_name, phone, preferred_pd) VALUES (?, ?, ?, ?, ?)`,
+        userId,
+        sanitizeText(req.body?.first_name || '', 80),
+        sanitizeText(req.body?.last_name || '', 80),
+        sanitizeText(req.body?.phone || '', 40),
+        sanitizeText(req.body?.preferred_pd || '', 20)
+      );
+    }
+    const customer = await db.get(
+      `SELECT u.id AS user_id, u.email, u.is_active, u.created_at, c.first_name, c.last_name, c.phone, c.preferred_pd
+       FROM users u LEFT JOIN customers c ON c.user_id = u.id WHERE u.id = ?`,
+      userId
+    );
+    res.json({ customer });
+  })
+);
+
+router.delete(
+  '/customers/:userId',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const userId = Number(req.params.userId);
+    const del = await db.run("DELETE FROM users WHERE id = ? AND role = 'customer'", userId);
+    if (!del.changes) return res.status(404).json({ error: 'Customer not found.' });
+    res.json({ deleted: true });
   })
 );
 
@@ -785,6 +1197,48 @@ router.put(
 
     const updated = await db.get('SELECT * FROM homepage_sections WHERE section_key = ?', key);
     res.json({ section: { ...updated, content: JSON.parse(updated.content_json || '{}') } });
+  })
+);
+
+router.post(
+  '/homepage-sections',
+  asyncHandler(async (req, res) => {
+    const title = sanitizeText(req.body?.title || '', 200);
+    if (title.length < 2) return res.status(400).json({ error: 'Section title is required.' });
+    const key = slugify(req.body?.section_key || title).replace(/-/g, '_');
+    const db = getDb();
+    try {
+      await db.run(
+        `INSERT INTO homepage_sections (section_key, eyebrow, title, subtitle, content_json, sort_order, is_visible)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        key,
+        sanitizeText(req.body?.eyebrow || 'FEATURED', 160),
+        title,
+        sanitizeText(req.body?.subtitle || '', 600),
+        JSON.stringify(req.body?.content || {}),
+        Number(req.body?.sort_order || 99),
+        req.body?.is_visible === false ? 0 : 1
+      );
+      const created = await db.get('SELECT * FROM homepage_sections WHERE section_key = ?', key);
+      res.status(201).json({
+        section: { ...created, content: JSON.parse(created.content_json || '{}') },
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Section key already exists.' });
+    }
+  })
+);
+
+router.delete(
+  '/homepage-sections/:sectionKey',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const del = await db.run(
+      'DELETE FROM homepage_sections WHERE section_key = ?',
+      req.params.sectionKey
+    );
+    if (!del.changes) return res.status(404).json({ error: 'Section not found.' });
+    res.json({ deleted: true });
   })
 );
 
@@ -857,12 +1311,54 @@ router.patch(
   })
 );
 
+router.delete(
+  '/contact-messages/:id',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const del = await db.run('DELETE FROM contact_messages WHERE id = ?', Number(req.params.id));
+    if (!del.changes) return res.status(404).json({ error: 'Message not found.' });
+    res.json({ deleted: true });
+  })
+);
+
 router.get(
   '/newsletter-subscribers',
   asyncHandler(async (_req, res) => {
     const db = getDb();
     const subscribers = await db.all('SELECT * FROM newsletter_subscribers ORDER BY created_at DESC');
     res.json({ subscribers });
+  })
+);
+
+router.post(
+  '/newsletter-subscribers',
+  asyncHandler(async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+    const db = getDb();
+    await db.run(
+      'INSERT OR IGNORE INTO newsletter_subscribers (email, source, is_active) VALUES (?, ?, 1)',
+      email,
+      sanitizeText(req.body?.source || 'admin', 40)
+    );
+    res.status(201).json({
+      subscriber: await db.get('SELECT * FROM newsletter_subscribers WHERE email = ?', email),
+    });
+  })
+);
+
+router.delete(
+  '/newsletter-subscribers/:id',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const del = await db.run(
+      'DELETE FROM newsletter_subscribers WHERE id = ?',
+      Number(req.params.id)
+    );
+    if (!del.changes) return res.status(404).json({ error: 'Subscriber not found.' });
+    res.json({ deleted: true });
   })
 );
 
