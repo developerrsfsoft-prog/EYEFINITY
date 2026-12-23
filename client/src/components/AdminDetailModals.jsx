@@ -1060,15 +1060,32 @@ export function CustomerDetailModal({
   );
 }
 
-/* 6. CONTACT MESSAGE DETAIL MODAL */
-export function MessageDetailModal({ msg, onClose, onUpdateStatus, onDelete }) {
+/* 6. CONTACT MESSAGE DETAIL & RESPONSE MODAL */
+export function MessageDetailModal({ msg, onClose, onSaveReply, onDelete }) {
+  const [status, setStatus] = useState(msg?.status || 'new');
+  const [replyText, setReplyText] = useState(msg?.admin_reply || '');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setStatus(msg?.status || 'new');
+    setReplyText(msg?.admin_reply || '');
+  }, [msg?.id, msg?.status, msg?.admin_reply]);
+
   if (!msg) return null;
+
+  const mailtoBody =
+    replyText.trim() ||
+    `Hello ${msg.full_name},\n\nThank you for contacting EYEFINITY Optical Studio regarding "${msg.subject}".\n\n`;
+  const mailtoHref = `mailto:${msg.email}?subject=${encodeURIComponent(
+    `Re: ${msg.subject}`
+  )}&body=${encodeURIComponent(mailtoBody)}`;
+
   return (
     <ModalShell
-      eyebrow={`CONCIERGE INQUIRY • ${String(msg.created_at || '').slice(0, 16)}`}
+      eyebrow={`CLIENT INQUIRY • ${String(msg.created_at || '').slice(0, 16)}`}
       title={msg.subject}
       onClose={onClose}
-      maxWidth={620}
+      maxWidth={680}
       footer={
         <>
           <button
@@ -1080,11 +1097,31 @@ export function MessageDetailModal({ msg, onClose, onUpdateStatus, onDelete }) {
               onDelete?.(msg.id);
             }}
           >
-            <Trash2 size={14} /> Delete Message
+            <Trash2 size={14} /> Delete
           </button>
-          <a href={`mailto:${msg.email}?subject=Re: ${encodeURIComponent(msg.subject)}`} className="btn btn-primary btn-sm">
-            <Mail size={14} /> Reply via Email
-          </a>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <a href={mailtoHref} className="btn btn-outline btn-sm">
+              <Mail size={14} /> Send in Email App
+            </a>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={saving}
+              onClick={async () => {
+                setSaving(true);
+                const nextStatus =
+                  replyText.trim() && status === 'new' ? 'resolved' : status;
+                await onSaveReply?.(msg.id, {
+                  status: nextStatus,
+                  admin_reply: replyText.trim(),
+                });
+                setSaving(false);
+                onClose?.();
+              }}
+            >
+              <Save size={14} /> {saving ? 'Saving...' : 'Save Response'}
+            </button>
+          </div>
         </>
       }
     >
@@ -1095,26 +1132,65 @@ export function MessageDetailModal({ msg, onClose, onUpdateStatus, onDelete }) {
         <select
           className="select"
           style={{ width: 'auto', minHeight: 36, fontSize: 12.5 }}
-          value={msg.status}
-          onChange={(e) => onUpdateStatus?.(msg.id, e.target.value)}
+          value={status}
+          onChange={(e) => setStatus(e.target.value)}
         >
           <option value="new">New</option>
           <option value="in_progress">In Progress</option>
           <option value="resolved">Resolved</option>
         </select>
       </div>
-      <div
-        style={{
-          padding: 16,
-          background: 'var(--bg-ivory)',
-          border: '1px solid var(--border)',
-          borderRadius: 8,
-          fontSize: 14,
-          lineHeight: 1.65,
-          whiteSpace: 'pre-wrap',
-        }}
-      >
-        {msg.message}
+
+      <div>
+        <span className="eyebrow" style={{ display: 'block', marginBottom: 6 }}>
+          CLIENT MESSAGE
+        </span>
+        <div
+          style={{
+            padding: 15,
+            background: 'var(--bg-ivory)',
+            border: '1px solid var(--border)',
+            borderRadius: 8,
+            fontSize: 14,
+            lineHeight: 1.65,
+            whiteSpace: 'pre-wrap',
+          }}
+        >
+          {msg.message}
+        </div>
+      </div>
+
+      {msg.admin_reply && (
+        <div
+          style={{
+            padding: 12,
+            background: '#f0fdf9',
+            border: '1px solid #a7f3d0',
+            borderRadius: 8,
+            fontSize: 13,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--accent)', fontWeight: 700, marginBottom: 4 }}>
+            <CheckCircle2 size={14} /> Recorded Admin Response
+            {msg.replied_at ? ` (${String(msg.replied_at).slice(0, 16)})` : ''}
+          </div>
+          <div style={{ whiteSpace: 'pre-wrap', color: 'var(--ink-body)' }}>{msg.admin_reply}</div>
+        </div>
+      )}
+
+      <div className="field" style={{ marginBottom: 0 }}>
+        <label htmlFor="admin-msg-reply">Your Response to Client</label>
+        <textarea
+          id="admin-msg-reply"
+          className="textarea"
+          style={{ minHeight: 110 }}
+          placeholder="Type your response to this client query..."
+          value={replyText}
+          onChange={(e) => setReplyText(e.target.value)}
+        />
+        <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+          Clicking &ldquo;Save Response&rdquo; saves your reply to the database and marks the inquiry resolved. You can also click &ldquo;Send in Email App&rdquo; to email the client with this exact text.
+        </span>
       </div>
     </ModalShell>
   );

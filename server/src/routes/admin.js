@@ -1284,11 +1284,30 @@ router.put(
   })
 );
 
-// 10. Contact Messages & Newsletter Subscribers
+// 10. Contact Messages (View, Respond, Status, Delete) & Newsletter Subscribers
+let contactReplyColsEnsured = false;
+async function ensureContactReplyColumns(db) {
+  if (contactReplyColsEnsured) return;
+  for (const sql of [
+    "ALTER TABLE contact_messages ADD COLUMN admin_reply TEXT DEFAULT ''",
+    'ALTER TABLE contact_messages ADD COLUMN replied_at TEXT',
+  ]) {
+    try {
+      await db.run(sql);
+    } catch (err) {
+      if (!/duplicate column name/i.test(err.message || '')) {
+        // Ignore if already exists
+      }
+    }
+  }
+  contactReplyColsEnsured = true;
+}
+
 router.get(
   '/contact-messages',
   asyncHandler(async (_req, res) => {
     const db = getDb();
+    await ensureContactReplyColumns(db);
     const messages = await db.all('SELECT * FROM contact_messages ORDER BY created_at DESC');
     res.json({ messages });
   })
@@ -1297,17 +1316,38 @@ router.get(
 router.patch(
   '/contact-messages/:id',
   asyncHandler(async (req, res) => {
-    const status = req.body?.status;
-    if (!['new', 'in_progress', 'resolved'].includes(status)) {
+    const db = getDb();
+    await ensureContactReplyColumns(db);
+    const id = Number(req.params.id);
+    const existing = await db.get('SELECT * FROM contact_messages WHERE id = ?', id);
+    if (!existing) return res.status(404).json({ error: 'Message not found.' });
+
+    const nextReply =
+      req.body?.admin_reply !== undefined
+        ? sanitizeText(req.body.admin_reply, 2000)
+        : existing.admin_reply || '';
+    const hasNewReply =
+      req.body?.admin_reply !== undefined && String(req.body.admin_reply || '').trim().length > 0;
+
+    let nextStatus = req.body?.status ?? existing.status;
+    if (hasNewReply && !req.body?.status) {
+      nextStatus = 'resolved';
+    }
+    if (!['new', 'in_progress', 'resolved'].includes(nextStatus)) {
       return res.status(400).json({ error: 'Invalid status.' });
     }
-    const db = getDb();
+
     await db.run(
-      "UPDATE contact_messages SET status = ?, updated_at = datetime('now') WHERE id = ?",
-      status,
-      Number(req.params.id)
+      `UPDATE contact_messages
+       SET status = ?, admin_reply = ?, replied_at = CASE WHEN ? = 1 THEN datetime('now') ELSE replied_at END, updated_at = datetime('now')
+       WHERE id = ?`,
+      nextStatus,
+      nextReply,
+      hasNewReply ? 1 : 0,
+      id
     );
-    res.json({ updated: true });
+    const message = await db.get('SELECT * FROM contact_messages WHERE id = ?', id);
+    res.json({ updated: true, message });
   })
 );
 

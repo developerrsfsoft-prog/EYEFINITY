@@ -468,6 +468,13 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS idx_tryon_sessions_expires ON tryon_sessions(expires_at);
     `,
   },
+  {
+    id: '004_contact_message_replies',
+    sql: `
+      ALTER TABLE contact_messages ADD COLUMN admin_reply TEXT DEFAULT '';
+      ALTER TABLE contact_messages ADD COLUMN replied_at TEXT;
+    `,
+  },
 ];
 
 export async function runMigrations() {

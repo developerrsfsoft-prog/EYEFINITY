@@ -641,6 +641,9 @@ export default function Layout({ children }) {
             <NavLink to="/our-story" className="nav-link">
               Our Story
             </NavLink>
+            <NavLink to="/contact" className="nav-link">
+              Contact
+            </NavLink>
           </nav>
 
           <div className="header-actions">

@@ -2203,16 +2203,25 @@ export default function AdminDashboardPage() {
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
                           <strong>{m.subject}</strong>
                           <div className="admin-action-group">
-                            <button type="button" className="btn btn-outline btn-sm" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={() => setDetailMessage(m)}>
-                              <Eye size={12} /> Details
+                            <button type="button" className="btn btn-primary btn-sm" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => setDetailMessage(m)}>
+                              <Eye size={12} /> {m.admin_reply ? 'View / Edit Reply' : 'Respond'}
                             </button>
                             <button type="button" className="icon-btn" onClick={() => handleDeleteMessage(m.id)} title="Delete Message">
                               <Trash2 size={14} color="var(--danger)" />
                             </button>
                           </div>
                         </div>
-                        <div className="mono-spec">{m.full_name} • {m.email} • <span className="badge">{m.status}</span></div>
+                        <div className="mono-spec" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <span>{m.full_name} • {m.email}</span>
+                          <span className={m.status === 'resolved' ? 'badge badge-teal' : 'badge'}>{m.status}</span>
+                          {m.admin_reply && <span className="badge badge-teal">Replied ✓</span>}
+                        </div>
                         <p style={{ margin: '8px 0 0', fontSize: 13 }}>{m.message}</p>
+                        {m.admin_reply && (
+                          <div style={{ marginTop: 8, padding: '8px 10px', background: '#f0fdf9', borderLeft: '3px solid var(--accent)', borderRadius: 4, fontSize: 12.5 }}>
+                            <strong style={{ color: 'var(--accent)' }}>Admin Reply:</strong> {m.admin_reply}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -2362,11 +2371,14 @@ export default function AdminDashboardPage() {
       <MessageDetailModal
         msg={detailMessage}
         onClose={() => setDetailMessage(null)}
-        onUpdateStatus={async (id, status) => {
-          await apiRequest(`/api/admin/contact-messages/${id}`, { method: 'PATCH', body: { status } });
-          notify('Message status updated.');
+        onSaveReply={async (id, payload) => {
+          const res = await apiRequest(`/api/admin/contact-messages/${id}`, {
+            method: 'PATCH',
+            body: payload,
+          });
+          notify('Response saved to inquiry.');
           await loadAllAdmin();
-          setDetailMessage((prev) => (prev ? { ...prev, status } : null));
+          if (res?.message) setDetailMessage(res.message);
         }}
         onDelete={handleDeleteMessage}
       />
