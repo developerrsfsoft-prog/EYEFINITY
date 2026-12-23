@@ -1,16 +1,19 @@
 /**
  * Curated Lenskart-style Eyeglass Lens Packages mapped directly to Turso DB
- * `lens_types` and `lens_coatings` records, with live optical preview shaders
+ * `lens_types` and `lens_coatings` records, including refractive index,
+ * supported power/diopter points, warranty, and live optical preview shaders
  * for both studio product images and MediaPipe Virtual Try-On.
  */
 
 export const LENS_VARIETY_DEFINITIONS = [
   {
     id: 'anti-glare-basic',
-    name: 'Anti-Glare Basic',
-    shortName: 'Anti-Glare',
+    name: 'Anti-Glare Premium',
+    shortName: 'Anti-Glare 1.50',
     badge: 'ESSENTIAL',
     indexLabel: '1.50 Standard Index',
+    powerRange: 'SPH ±0.25 to ±3.00 • CYL up to ±2.00',
+    warranty: '6-Month Coating Warranty',
     tagline: 'Crisp single-vision clarity with anti-reflective glare protection.',
     lensTypeCode: 'single-vision',
     coatingCodes: ['anti-reflective', 'scratch-resistant', 'uv400'],
@@ -18,19 +21,22 @@ export const LENS_VARIETY_DEFINITIONS = [
     previewKey: 'anti-glare',
     previewChipColor: '#2dd4bf',
     supportsZeroPower: false,
+    needsAddPower: false,
     features: [
-      '1.50 Standard Optical Single-Vision',
-      'Anti-Reflective Glare Reduction',
-      'Scratch-Resistant Hard Coat',
-      '100% UV400 Protection Included',
+      '1.50 Standard Index Single-Vision',
+      'Anti-Reflective & Glare Reduction',
+      'Scratch & Crack-Resistant Hard Coat',
+      '100% UV400 Sun Protection Included',
     ],
   },
   {
     id: 'blu-screen-shield',
-    name: 'BLU Screen Shield',
-    shortName: 'BLU Blue-Cut',
+    name: 'BLU Screen & Digital Cut',
+    shortName: 'BLU Blue-Cut 1.56',
     badge: 'MOST POPULAR',
     indexLabel: '1.56 Blue-Cut Index',
+    powerRange: 'Zero Power or SPH ±0.25 to ±4.00',
+    warranty: '1-Year Optical Warranty',
     tagline: 'Blocks 95% harmful digital blue light — Zero Power or Prescription.',
     lensTypeCode: 'blue-light',
     coatingCodes: ['anti-reflective', 'scratch-resistant', 'uv400'],
@@ -38,11 +44,12 @@ export const LENS_VARIETY_DEFINITIONS = [
     previewKey: 'blue-cut',
     previewChipColor: '#3b82f6',
     supportsZeroPower: true,
+    needsAddPower: false,
     features: [
-      'Filters 400–455nm Digital Blue Light',
+      'Filters 400–455nm Harmful Blue Light',
       'Available in Zero-Power or Prescription',
-      'Anti-Glare & Smudge-Resistant Finish',
-      'Reduces Eye Strain on Screens & Phones',
+      'Anti-Glare, Dust & Smudge Repellent',
+      'Built for Laptops, Phones & Office Work',
     ],
   },
   {
@@ -50,27 +57,32 @@ export const LENS_VARIETY_DEFINITIONS = [
     name: 'Ultra-Thin High-Index 1.67',
     shortName: 'Ultra-Thin 1.67',
     badge: '35% THINNER',
-    indexLabel: '1.67 High-Index',
-    tagline: 'Featherlight slim-edge lenses built for stronger prescriptions.',
+    indexLabel: '1.67 High-Index Aspheric',
+    powerRange: 'SPH ±3.00 to ±8.00 • CYL up to ±4.00',
+    warranty: '1-Year Optical Warranty',
+    tagline: 'Featherlight 35% thinner slim-edge lenses built for higher powers.',
     lensTypeCode: 'single-vision',
     coatingCodes: ['anti-reflective', 'scratch-resistant', 'uv400', 'high-index-167'],
     fallbackAddonCad: 114,
     previewKey: 'high-index',
     previewChipColor: '#8b5cf6',
     supportsZeroPower: false,
+    needsAddPower: false,
     features: [
-      'Up to 35% Thinner & Lighter Profile',
-      'Recommended for Powers ±3.50 & Above',
-      'Hydrophobic Water & Dust Repellent',
+      'Up to 35% Thinner & Lighter Edges',
+      'Ideal for High Powers (±3.00 to ±8.00)',
+      'Hydrophobic Water & Oil Repellent',
       'Anti-Reflective, Scratch & UV400',
     ],
   },
   {
     id: 'photochromic-adaptive',
     name: 'Photochromic Day-to-Night',
-    shortName: 'Photochromic',
+    shortName: 'Photochromic 1.59',
     badge: 'INDOOR → OUTDOOR',
     indexLabel: '1.59 Light-Adaptive',
+    powerRange: 'Zero Power or SPH ±0.25 to ±6.00',
+    warranty: '1-Year Adaptive Warranty',
     tagline: 'Crystal clear indoors, automatically darkens into sunglasses outdoors.',
     lensTypeCode: 'photochromic',
     coatingCodes: ['anti-reflective', 'scratch-resistant', 'uv400'],
@@ -78,35 +90,66 @@ export const LENS_VARIETY_DEFINITIONS = [
     previewKey: 'photochromic-dark',
     previewChipColor: '#334155',
     supportsZeroPower: true,
+    needsAddPower: false,
     isPhotochromic: true,
     features: [
-      'Adapts Automatically to Outdoor UV Sunlight',
-      'Clear Indoors, Charcoal Sun Tint Outdoors',
-      '2-in-1 Eyeglasses & Sunglasses Convenience',
+      'Reacts Automatically to Outdoor UV',
+      'Clear Indoors, Charcoal Tint Outdoors',
+      'Impact-Resistant 1.59 Polycarbonate',
       'Premium Anti-Reflective & 100% UV400',
     ],
   },
   {
     id: 'progressive-multifocal',
     name: 'Progressive Multifocal',
-    shortName: 'Progressive',
+    shortName: 'Progressive 1.59',
     badge: 'ALL-DISTANCE',
     indexLabel: '1.59 Digital Freeform',
-    tagline: 'Seamless no-line focus for distance, computer, and reading.',
+    powerRange: 'SPH ±0.25 to ±6.00 • ADD +0.75 to +3.50',
+    warranty: '1-Year Adaptation Warranty',
+    tagline: 'Seamless no-line focus for distance, computer, and close reading.',
     lensTypeCode: 'progressive',
     coatingCodes: ['anti-reflective', 'scratch-resistant', 'uv400'],
     fallbackAddonCad: 149,
     previewKey: 'progressive',
     previewChipColor: '#d97706',
     supportsZeroPower: false,
+    needsAddPower: true,
     features: [
-      'Smooth Far, Mid & Reading Transitions',
-      'Zero Visible Bifocal Lines',
+      'Smooth Far, Computer & Reading Zones',
+      'Zero Visible Bifocal Line',
       'Wide Distortion-Free Reading Corridor',
       'Anti-Reflective, Scratch & UV400',
     ],
   },
 ];
+
+// Standard 0.25 diopter step arrays for quick in-drawer Rx entry
+export const SPH_OPTIONS = (() => {
+  const vals = ['0.00'];
+  for (let v = -0.25; v >= -8.0; v -= 0.25) vals.push(v.toFixed(2));
+  for (let v = 0.25; v <= 6.0; v += 0.25) vals.push(`+${v.toFixed(2)}`);
+  return vals;
+})();
+
+export const CYL_OPTIONS = (() => {
+  const vals = ['0.00'];
+  for (let v = -0.25; v >= -4.0; v -= 0.25) vals.push(v.toFixed(2));
+  for (let v = 0.25; v <= 4.0; v += 0.25) vals.push(`+${v.toFixed(2)}`);
+  return vals;
+})();
+
+export const ADD_OPTIONS = (() => {
+  const vals = [''];
+  for (let v = 0.75; v <= 3.5; v += 0.25) vals.push(`+${v.toFixed(2)}`);
+  return vals;
+})();
+
+export const PD_OPTIONS = (() => {
+  const vals = [];
+  for (let v = 54; v <= 74; v += 0.5) vals.push(v.toFixed(1));
+  return vals;
+})();
 
 /**
  * Hydrates the 5 lens packages with live Turso DB IDs and real prices from `/api/catalog/lenses`.

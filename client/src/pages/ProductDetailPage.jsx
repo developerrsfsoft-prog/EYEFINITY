@@ -46,7 +46,21 @@ export default function ProductDetailPage() {
   );
   // 'frame-only' | one of the 5 curated lens package IDs
   const [selectedPackageId, setSelectedPackageId] = useState('frame-only');
-  const [powerMode, setPowerMode] = useState('rx_later'); // 'rx_later' | 'zero_power'
+  const [rxMode, setRxMode] = useState('rx_later'); // 'rx_later' | 'zero_power' | 'manual' | 'upload'
+  const [manualRx, setManualRx] = useState({
+    patient_name: '',
+    od_sph: '-1.50',
+    od_cyl: '0.00',
+    od_axis: '',
+    od_add: '+1.50',
+    os_sph: '-1.25',
+    os_cyl: '0.00',
+    os_axis: '',
+    os_add: '+1.50',
+    pd_single: '63.0',
+    prescription_date: new Date().toISOString().slice(0, 10),
+  });
+  const [savedRx, setSavedRx] = useState(null);
   const [photochromicDark, setPhotochromicDark] = useState(true);
   const [lensDrawerOpen, setLensDrawerOpen] = useState(false);
   const [addingBusy, setAddingBusy] = useState(false);
@@ -116,12 +130,12 @@ export default function ProductDetailPage() {
     [lensPackages, selectedPackageId]
   );
 
-  // Keep powerMode valid when switching between zero-power-capable and Rx-only lenses
+  // Keep rxMode valid when switching between zero-power-capable and Rx-only lenses
   useEffect(() => {
-    if (selectedLensPkg && !selectedLensPkg.supportsZeroPower && powerMode === 'zero_power') {
-      setPowerMode('rx_later');
+    if (selectedLensPkg && !selectedLensPkg.supportsZeroPower && rxMode === 'zero_power') {
+      setRxMode('rx_later');
     }
-  }, [selectedLensPkg, powerMode]);
+  }, [selectedLensPkg, rxMode]);
 
   if (loading) {
     return (
@@ -211,13 +225,43 @@ export default function ProductDetailPage() {
         lensTypeId = match?.lensTypeId || null;
       }
 
-      let prescriptionId = null;
-      if (powerMode === 'rx_later') {
-        try {
-          const rxRes = await apiRequest('/api/prescriptions', {
+      let prescriptionId = savedRx?.id || null;
+      let powerSummary = 'Submit Prescription After Checkout';
+
+      if (rxMode === 'zero_power' && selectedLensPkg.supportsZeroPower) {
+        prescriptionId = null;
+        powerSummary = 'Zero Power (Non-Prescription)';
+      } else if (rxMode === 'manual') {
+        if (!prescriptionId && manualRx.patient_name?.trim().length >= 2) {
+          const rxRes = await apiRequest('/api/prescriptions/manual', {
             method: 'POST',
             body: {
-              submission_method: 'submit_later',
+              patient_name: manualRx.patient_name.trim(),
+              od_sph: manualRx.od_sph || '0.00',
+              od_cyl: manualRx.od_cyl || '0.00',
+              od_axis: Number(manualRx.od_cyl || 0) !== 0 ? String(manualRx.od_axis || '') : '',
+              od_add: selectedLensPkg.needsAddPower ? manualRx.od_add || '+1.50' : '',
+              os_sph: manualRx.os_sph || '0.00',
+              os_cyl: manualRx.os_cyl || '0.00',
+              os_axis: Number(manualRx.os_cyl || 0) !== 0 ? String(manualRx.os_axis || '') : '',
+              os_add: selectedLensPkg.needsAddPower ? manualRx.os_add || '+1.50' : '',
+              pd_single: manualRx.pd_single || '63.0',
+              prescription_date: manualRx.prescription_date || new Date().toISOString().slice(0, 10),
+              notes: `Product page Rx (${selectedLensPkg.name})`,
+            },
+          });
+          prescriptionId = rxRes?.prescription?.id || null;
+          if (rxRes?.prescription) setSavedRx(rxRes.prescription);
+        }
+        powerSummary = `Manual Rx (OD ${manualRx.od_sph} / OS ${manualRx.os_sph} • PD ${manualRx.pd_single}mm)`;
+      } else if (rxMode === 'upload' && savedRx?.id) {
+        prescriptionId = savedRx.id;
+        powerSummary = `Uploaded Rx (${savedRx.original_filename || 'File attached'})`;
+      } else {
+        try {
+          const rxRes = await apiRequest('/api/prescriptions/submit-later', {
+            method: 'POST',
+            body: {
               notes: `Quick lens package: ${selectedLensPkg.name} (${selectedLensPkg.indexLabel})`,
             },
           });
@@ -240,10 +284,8 @@ export default function ProductDetailPage() {
           lensPackageId: selectedLensPkg.id,
           lensPackageName: selectedLensPkg.name,
           indexLabel: selectedLensPkg.indexLabel,
-          powerMode:
-            powerMode === 'zero_power' && selectedLensPkg.supportsZeroPower
-              ? 'Zero Power (Non-Prescription)'
-              : 'Submit Prescription After Checkout',
+          powerRange: selectedLensPkg.powerRange,
+          powerMode: powerSummary,
         },
       });
       setLensDrawerOpen(false);
@@ -513,7 +555,7 @@ export default function ProductDetailPage() {
                               textOverflow: 'ellipsis',
                             }}
                           >
-                            {pkg.indexLabel}
+                            {pkg.indexLabel} • {pkg.powerRange}
                           </div>
                         </button>
                       );
@@ -551,11 +593,14 @@ export default function ProductDetailPage() {
                         )}
                         <button
                           type="button"
-                          onClick={handleOpenFullRxWizard}
+                          onClick={() => {
+                            setRxMode('manual');
+                            setLensDrawerOpen(true);
+                          }}
                           className="btn btn-outline btn-sm"
                           style={{ padding: '4px 9px', fontSize: 11 }}
                         >
-                          <FileText size={12} /> Add Rx
+                          <FileText size={12} /> Enter Rx Points
                         </button>
                       </div>
                     </div>
@@ -577,50 +622,43 @@ export default function ProductDetailPage() {
                 </div>
               )}
 
-              {/* Primary CTAs */}
+              {/* Primary CTAs — Opens In-Page Lens & Rx Drawer + Dynamic Button Label (Frame Only vs Frame + Lens) */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 26 }}>
                 {isOpticalFrame ? (
                   <>
+                    {/* Button 1: Opens On-Page Lens & Prescription Selector Drawer (Never leaves this page!) */}
                     <button
                       type="button"
                       className="btn btn-primary btn-full"
-                      disabled={addingBusy}
-                      onClick={() => {
-                        if (selectedLensPkg) {
-                          handleAddCurrentSelection();
-                        } else {
-                          setLensDrawerOpen(true);
-                        }
-                      }}
+                      onClick={() => setLensDrawerOpen(true)}
                     >
-                      {selectedLensPkg ? (
-                        <>
-                          <ShoppingBag size={15} />
-                          {addingBusy
-                            ? 'Adding...'
-                            : `Add Frame + ${selectedLensPkg.shortName} — ${formatCAD(totalConfiguredPrice)}`}
-                        </>
-                      ) : (
-                        <>Select Lenses (5 Varieties) &rarr;</>
-                      )}
+                      {selectedLensPkg
+                        ? `Change Lens & Prescription (${selectedLensPkg.shortName}) →`
+                        : 'Select Lenses & Prescription →'}
                     </button>
 
+                    {/* Button 2: Dynamically changes from "Add Frame Only" -> "Add to Bag (Frame + Lens)" when a lens is selected! */}
                     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                       <button
                         type="button"
-                        className="btn btn-outline"
-                        style={{ flex: 1 }}
+                        className={selectedLensPkg ? 'btn btn-accent' : 'btn btn-outline'}
+                        style={{ flex: 1.25 }}
                         disabled={addingBusy}
-                        onClick={handleAddFrameOnly}
+                        onClick={handleAddCurrentSelection}
                       >
-                        <ShoppingBag size={15} /> Buy Frame Only — {formatCAD(framePrice)}
+                        <ShoppingBag size={15} />
+                        {addingBusy
+                          ? 'Adding...'
+                          : selectedLensPkg
+                          ? `Add Frame + ${selectedLensPkg.shortName} — ${formatCAD(totalConfiguredPrice)}`
+                          : `Add Frame Only — ${formatCAD(framePrice)}`}
                       </button>
 
                       {supportsTryOn ? (
                         <button
                           type="button"
                           onClick={() => tryOnRef.current?.startCameraInline()}
-                          className="btn btn-accent"
+                          className={selectedLensPkg ? 'btn btn-outline' : 'btn btn-accent'}
                           style={{ flex: 1 }}
                         >
                           <Camera size={15} /> Live Virtual Try-On
@@ -640,6 +678,40 @@ export default function ProductDetailPage() {
                         />
                       </button>
                     </div>
+
+                    {selectedLensPkg && (
+                      <div
+                        style={{
+                          fontSize: 12,
+                          color: 'var(--ink-muted)',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 8,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <span>
+                          Configured with <strong style={{ color: 'var(--accent)' }}>{selectedLensPkg.name}</strong>
+                          {savedRx?.od_sph ? ` (OD ${savedRx.od_sph} / OS ${savedRx.os_sph})` : ''}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPackageId('frame-only')}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            padding: 0,
+                            fontSize: 12,
+                            color: 'var(--ink)',
+                            textDecoration: 'underline',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Switch back to Frame Only ({formatCAD(framePrice)})
+                        </button>
+                      </div>
+                    )}
                   </>
                 ) : (
                   <>
@@ -752,7 +824,7 @@ export default function ProductDetailPage() {
         </div>
       </section>
 
-      {/* Lenskart-Style Slide-Over Lens Comparison & Package Selection Drawer */}
+      {/* Lenskart-Style Slide-Over Lens Comparison & Prescription Points Drawer */}
       <LensSelectorDrawer
         open={lensDrawerOpen}
         onClose={() => setLensDrawerOpen(false)}
@@ -761,13 +833,16 @@ export default function ProductDetailPage() {
         lensPackages={lensPackages}
         selectedPackageId={selectedPackageId}
         onSelectPackageId={setSelectedPackageId}
-        powerMode={powerMode}
-        onChangePowerMode={setPowerMode}
+        rxMode={rxMode}
+        onChangeRxMode={setRxMode}
+        manualRx={manualRx}
+        onChangeManualRx={setManualRx}
+        savedRx={savedRx}
+        onSavedRx={setSavedRx}
         photochromicDark={photochromicDark}
         onTogglePhotochromic={() => setPhotochromicDark((v) => !v)}
         activeLensPreview={activeLensPreview}
         onAddConfigured={handleAddCurrentSelection}
-        onOpenFullRxWizard={handleOpenFullRxWizard}
         addingBusy={addingBusy}
       />
 
