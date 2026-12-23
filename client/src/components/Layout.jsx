@@ -189,11 +189,16 @@ function BagDrawer() {
                         Finish: {item.variant_name} {item.measurement_code ? `• ${item.measurement_code}` : ''}
                       </div>
                     )}
-                    {item.lens_type_name && (
+                    {item.lens_type_name ? (
                       <div style={{ fontSize: 12, color: 'var(--accent)', marginTop: 2 }}>
-                        Lenses: {item.lens_type_name}
+                        Lenses: {item.configuration?.lensPackageName || item.lens_type_name}
+                        {item.configuration?.powerMode ? ` • ${item.configuration.powerMode}` : ''}
                       </div>
-                    )}
+                    ) : item.product_type === 'eyeglasses' ? (
+                      <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
+                        Frame Only (No Lenses)
+                      </div>
+                    ) : null}
                     {item.lens_coatings?.length > 0 && (
                       <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
                         Enhancements: {item.lens_coatings.map((c) => c.name).join(', ')}

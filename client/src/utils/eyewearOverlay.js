@@ -7,6 +7,8 @@
  * 3D perspective temple arms anchored to MediaPipe ear landmarks.
  */
 
+import { getLensPreviewStyle } from './lensPackages';
+
 const FRONT_ASSET_MAP = {
   rectangle: '/assets/tryon/front-rectangle.jpg',
   square: '/assets/tryon/front-square.jpg',
@@ -72,7 +74,10 @@ function loadBaseImage(url) {
  * Converts a straight-on white-background studio eyewear photo into a tightly cropped,
  * halo-free transparent RGBA Canvas sprite tinted cleanly to the chosen swatch color.
  */
-function buildTransparentSprite(img, { colorHex, isSun, isWire, isDefaultColor, isTortoise }) {
+function buildTransparentSprite(
+  img,
+  { colorHex, isSun, isWire, isDefaultColor, isTortoise, lensPreview = 'none' }
+) {
   const w = img.naturalWidth;
   const h = img.naturalHeight;
   const srcCanvas = document.createElement('canvas');
@@ -157,6 +162,9 @@ function buildTransparentSprite(img, { colorHex, isSun, isWire, isDefaultColor, 
 
   const span = Math.max(0.18, Math.min(0.68, maxFrameLum - minLum));
   const target = hexToRgb01(colorHex);
+  const lensStyle = !isSun ? getLensPreviewStyle(lensPreview) : null;
+  const boxW = Math.max(1, maxX - minX + 1);
+  const boxH = Math.max(1, maxY - minY + 1);
 
   // 2b. For symmetrical front-view sunglasses, run BFS from the two lens centers so polarized lenses
   // stay 100% pure, smooth dark glass and ONLY the outer frame rim changes color!
@@ -237,14 +245,36 @@ function buildTransparentSprite(img, { colorHex, isSun, isWire, isDefaultColor, 
       }
 
       if (!isSun) {
-        if (lum >= 0.945) {
-          data[i] = 228;
-          data[i + 1] = 246;
-          data[i + 2] = 244;
-          data[i + 3] = 10;
+        if (lum >= 0.915) {
+          if (lensStyle) {
+            // Subtle diagonal optical glare band inside the lens glass
+            const nx = (x - minX) / boxW;
+            const ny = (y - minY) / boxH;
+            const diag = Math.abs(((nx * 2) % 1) - 0.35 - ny * 0.45);
+            const sheen = Math.max(0, 1 - diag / 0.18) * lensStyle.sheenStrength;
+            const grad = lensStyle.isDarkTint ? 0.88 + 0.22 * (1 - ny) : 1;
+            data[i] = Math.min(255, Math.round(lensStyle.r * (1 - sheen) + lensStyle.sheenR * sheen));
+            data[i + 1] = Math.min(
+              255,
+              Math.round(lensStyle.g * (1 - sheen) + lensStyle.sheenG * sheen)
+            );
+            data[i + 2] = Math.min(
+              255,
+              Math.round(lensStyle.b * (1 - sheen) + lensStyle.sheenB * sheen)
+            );
+            data[i + 3] = Math.min(
+              225,
+              Math.round(lensStyle.arAlpha * grad + sheen * 65)
+            );
+          } else {
+            data[i] = 228;
+            data[i + 1] = 246;
+            data[i + 2] = 244;
+            data[i + 3] = 10;
+          }
           continue;
         }
-        const edgeAlpha = 1 - smoothstep(0.84, 0.945, lum);
+        const edgeAlpha = 1 - smoothstep(0.84, 0.915, lum);
         data[i + 3] = Math.round(edgeAlpha * 255);
 
         const isHingeHighlight = lum > 0.78 && sat < 0.12 && !isWire;
@@ -305,7 +335,7 @@ function buildTransparentSprite(img, { colorHex, isSun, isWire, isDefaultColor, 
 /**
  * Ensures the transparent photorealistic eyewear sprite for a given frame + color is ready in cache.
  */
-export async function preloadEyewearSprite(frame, variant = null) {
+export async function preloadEyewearSprite(frame, variant = null, lensPreview = 'none') {
   if (!frame) return null;
   const styleKey = frame.tryon_style_key || 'rectangle';
   const assetUrl = FRONT_ASSET_MAP[styleKey] || FRONT_ASSET_MAP.rectangle;
@@ -317,8 +347,9 @@ export async function preloadEyewearSprite(frame, variant = null) {
     !isWire &&
     (colorName.includes('tortoise') || colorName.includes('havana') || colorName.includes('amber'));
   const isDefaultColor = false;
+  const normalizedLens = isSun ? 'none' : lensPreview || 'none';
 
-  const key = `${assetUrl}|${colorHex}|${isTortoise ? 't' : 's'}|${isWire ? 'w' : 'f'}`;
+  const key = `${assetUrl}|${colorHex}|${isTortoise ? 't' : 's'}|${isWire ? 'w' : 'f'}|${normalizedLens}`;
   if (spriteCache.has(key)) return spriteCache.get(key);
 
   const img = await loadBaseImage(assetUrl);
@@ -328,22 +359,25 @@ export async function preloadEyewearSprite(frame, variant = null) {
     isWire,
     isDefaultColor,
     isTortoise,
+    lensPreview: normalizedLens,
   });
   spriteCache.set(key, sprite);
   return sprite;
 }
 
-function getCachedSprite(frame, variant = null) {
+function getCachedSprite(frame, variant = null, lensPreview = 'none') {
   if (!frame) return null;
   const styleKey = frame.tryon_style_key || 'rectangle';
   const assetUrl = FRONT_ASSET_MAP[styleKey] || FRONT_ASSET_MAP.rectangle;
   const colorHex = (variant?.color_hex || frame.tryon_color_hex || '#191C1F').toLowerCase();
   const colorName = (variant?.color_name || '').toLowerCase();
+  const isSun = frame.product_type === 'sunglasses' || styleKey.startsWith('sun-');
   const isWire = styleKey === 'round' || styleKey === 'aviator' || styleKey === 'rimless';
   const isTortoise =
     !isWire &&
     (colorName.includes('tortoise') || colorName.includes('havana') || colorName.includes('amber'));
-  const key = `${assetUrl}|${colorHex}|${isTortoise ? 't' : 's'}|${isWire ? 'w' : 'f'}`;
+  const normalizedLens = isSun ? 'none' : lensPreview || 'none';
+  const key = `${assetUrl}|${colorHex}|${isTortoise ? 't' : 's'}|${isWire ? 'w' : 'f'}|${normalizedLens}`;
   return spriteCache.get(key) || null;
 }
 
@@ -476,12 +510,13 @@ export function drawTrackedEyewear(ctx, pose, frame, options = {}) {
     scaleAdjust = 1.0,
     verticalOffsetPx = 0,
     showLandmarks = false,
+    lensPreview = 'none',
   } = options;
 
-  const sprite = getCachedSprite(frame, variant);
+  const sprite = getCachedSprite(frame, variant, lensPreview);
   if (!sprite) {
     // Trigger async preload if not cached yet
-    preloadEyewearSprite(frame, variant).catch(() => {});
+    preloadEyewearSprite(frame, variant, lensPreview).catch(() => {});
     return;
   }
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { getLensPreviewStyle } from '../utils/lensPackages';
 
 const recolorCache = new Map();
 const inFlightRecolor = new Map();
@@ -213,8 +214,47 @@ function buildLensProtectionMask(data, w, h, src) {
  * Recolors white-background studio eyewear photographs to match the selected variant hex color
  * while keeping the studio background, clear optical lenses, and polarized sunglass lenses untouched.
  */
-function generateVariantDataUrl(src, colorHex) {
-  const cacheKey = `${src}|${colorHex.toLowerCase()}|v4`;
+function buildExteriorBgMask(data, w, h) {
+  const bgMask = new Uint8Array(w * h);
+  const queue = new Int32Array(w * h);
+  let head = 0;
+  let tail = 0;
+
+  const enqueueIfWhite = (x, y) => {
+    const idx = y * w + x;
+    if (bgMask[idx]) return;
+    const o = idx * 4;
+    const lum = (0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2]) / 255;
+    if (lum > 0.89) {
+      bgMask[idx] = 1;
+      queue[tail++] = idx;
+    }
+  };
+
+  for (let x = 0; x < w; x++) {
+    enqueueIfWhite(x, 0);
+    enqueueIfWhite(x, h - 1);
+  }
+  for (let y = 0; y < h; y++) {
+    enqueueIfWhite(0, y);
+    enqueueIfWhite(w - 1, y);
+  }
+
+  while (head < tail) {
+    const cur = queue[head++];
+    const cx = cur % w;
+    const cy = (cur - cx) / w;
+    if (cx > 0) enqueueIfWhite(cx - 1, cy);
+    if (cx < w - 1) enqueueIfWhite(cx + 1, cy);
+    if (cy > 0) enqueueIfWhite(cx, cy - 1);
+    if (cy < h - 1) enqueueIfWhite(cx, cy + 1);
+  }
+  return bgMask;
+}
+
+function generateVariantDataUrl(src, colorHex, lensPreview = 'none') {
+  const normalizedLens = lensPreview || 'none';
+  const cacheKey = `${src}|${(colorHex || 'base').toLowerCase()}|${normalizedLens}|v5`;
   if (recolorCache.has(cacheKey)) {
     return Promise.resolve({ url: recolorCache.get(cacheKey), isStudio: true });
   }
@@ -265,6 +305,8 @@ function generateVariantDataUrl(src, colorHex) {
 
         // Build sunglass lens protection mask (null for clear optical frames)
         const lensMask = buildLensProtectionMask(data, w, h, src);
+        const lensStyle = !lensMask ? getLensPreviewStyle(normalizedLens) : null;
+        const bgMask = lensStyle ? buildExteriorBgMask(data, w, h) : null;
 
         // Measure dynamic luminance range of the frame pixels (excluding white bg & protected lenses)
         let minLum = 0.85;
@@ -279,7 +321,7 @@ function generateVariantDataUrl(src, colorHex) {
           }
         }
         const span = Math.max(0.18, Math.min(0.72, maxFrameLum - minLum));
-        const target = hexToRgb01(colorHex);
+        const target = colorHex ? hexToRgb01(colorHex) : null;
 
         for (let p = 0; p < w * h; p++) {
           const lensFlag = lensMask ? lensMask[p] : 0;
@@ -295,8 +337,27 @@ function generateVariantDataUrl(src, colorHex) {
           const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
           const lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
+          // Live optical lens coating / photochromic tint ONLY inside enclosed lens openings
+          if (lensStyle && bgMask && !bgMask[p] && lum >= 0.88) {
+            const px = p % w;
+            const py = (p - px) / w;
+            const nx = px / w;
+            const ny = py / h;
+            const diag = Math.abs(((nx * 2.2) % 1) - 0.35 - ny * 0.45);
+            const sheen = Math.max(0, 1 - diag / 0.17) * lensStyle.sheenStrength;
+            const grad = lensStyle.isDarkTint ? 0.86 + 0.2 * (1 - ny) : 1;
+            const a = Math.min(0.84, lensStyle.studioAlpha * grad);
+            const tr = (lensStyle.r * (1 - sheen) + lensStyle.sheenR * sheen) / 255;
+            const tg = (lensStyle.g * (1 - sheen) + lensStyle.sheenG * sheen) / 255;
+            const tb = (lensStyle.b * (1 - sheen) + lensStyle.sheenB * sheen) / 255;
+            data[i] = Math.round((r * (1 - a) + tr * a) * 255);
+            data[i + 1] = Math.round((g * (1 - a) + tg * a) * 255);
+            data[i + 2] = Math.round((b * (1 - a) + tb * a) * 255);
+            continue;
+          }
+
           // Keep pure white background & clear optical lenses untouched
-          if (lum >= 0.935) continue;
+          if (lum >= 0.935 || !target) continue;
 
           let mask = 1 - smoothstep(0.79, 0.935, lum);
           if (lum > 0.82 && sat < 0.08) {
@@ -340,6 +401,7 @@ function generateVariantDataUrl(src, colorHex) {
 export default function VariantFrameImage({
   src,
   variant = null,
+  lensPreview = 'none',
   alt = '',
   style = {},
   className = '',
@@ -351,34 +413,43 @@ export default function VariantFrameImage({
   useEffect(() => {
     let cancelled = false;
 
-    if (variant?.image_url) {
+    const hasLensPreview = Boolean(lensPreview && lensPreview !== 'none');
+
+    if (variant?.image_url && !hasLensPreview) {
       setResolvedSrc(variant.image_url);
       setEditorialTint(null);
       return;
     }
 
-    const isFrontStudioSprite = String(src || '').includes('/assets/tryon/front-');
-    if (!variant || !variant.color_hex || (variant.is_default && !isFrontStudioSprite)) {
-      setResolvedSrc(src);
+    const baseSrc = variant?.image_url || src;
+    const isFrontStudioSprite = String(baseSrc || '').includes('/assets/tryon/front-');
+    const shouldRecolor = Boolean(
+      variant?.color_hex && (!variant.is_default || isFrontStudioSprite) && !variant?.image_url
+    );
+
+    if (!shouldRecolor && !hasLensPreview) {
+      setResolvedSrc(baseSrc);
       setEditorialTint(null);
       return;
     }
 
-    generateVariantDataUrl(src, variant.color_hex).then(({ url, isStudio }) => {
-      if (cancelled) return;
-      if (isStudio) {
-        setResolvedSrc(url);
-        setEditorialTint(null);
-      } else {
-        setResolvedSrc(src);
-        setEditorialTint(variant.color_hex);
+    generateVariantDataUrl(baseSrc, shouldRecolor ? variant.color_hex : null, lensPreview).then(
+      ({ url, isStudio }) => {
+        if (cancelled) return;
+        if (isStudio) {
+          setResolvedSrc(url);
+          setEditorialTint(null);
+        } else {
+          setResolvedSrc(baseSrc);
+          setEditorialTint(shouldRecolor ? variant.color_hex : null);
+        }
       }
-    });
+    );
 
     return () => {
       cancelled = true;
     };
-  }, [src, variant?.id, variant?.image_url, variant?.color_hex, variant?.is_default]);
+  }, [src, variant?.id, variant?.image_url, variant?.color_hex, variant?.is_default, lensPreview]);
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>

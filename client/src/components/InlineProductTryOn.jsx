@@ -1,5 +1,5 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { AlertCircle, Camera, CameraOff, Sparkles, Upload, X } from 'lucide-react';
+import { AlertCircle, Camera, CameraOff, Sparkles, Sun, Upload, X } from 'lucide-react';
 import {
   computeFacePose,
   drawTrackedEyewear,
@@ -19,7 +19,19 @@ import {
 import VariantFrameImage from './VariantFrameImage';
 
 const InlineProductTryOn = forwardRef(function InlineProductTryOn(
-  { product, selectedVariant, onSelectVariant, activeImage, onSelectImage, supportsTryOn },
+  {
+    product,
+    selectedVariant,
+    onSelectVariant,
+    activeImage,
+    onSelectImage,
+    supportsTryOn,
+    lensPreview = 'none',
+    lensLabel = '',
+    isPhotochromic = false,
+    photochromicDark = true,
+    onTogglePhotochromic,
+  },
   ref
 ) {
   const initialSaved = supportsTryOn ? getSavedTryOnPhoto() : null;
@@ -53,7 +65,7 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
   const photoPoseRef = useRef(initialSaved?.pose || null);
 
   const stateRef = useRef({});
-  stateRef.current = { product, selectedVariant };
+  stateRef.current = { product, selectedVariant, lensPreview };
 
   // Silently pre-warm the shared MediaPipe FaceLandmarker during browser idle time
   useEffect(() => {
@@ -108,7 +120,11 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
 
   const renderCanvasFrame = useCallback((sourceEl, vw, vh, pose, mirrored) => {
     const canvas = canvasRef.current;
-    const { product: curProduct, selectedVariant: curVariant } = stateRef.current;
+    const {
+      product: curProduct,
+      selectedVariant: curVariant,
+      lensPreview: curLensPreview,
+    } = stateRef.current;
     if (!canvas || !curProduct) return;
 
     if (canvas.width !== vw || canvas.height !== vh) {
@@ -128,6 +144,7 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
     if (pose) {
       drawTrackedEyewear(ctx, pose, curProduct, {
         variant: curVariant,
+        lensPreview: curLensPreview,
         scaleAdjust: 1.0,
         verticalOffsetPx: 0,
         showLandmarks: false,
@@ -135,7 +152,7 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
     }
   }, []);
 
-  // Re-render photo mode immediately whenever product, color variant, or saved photo mounts
+  // Re-render photo mode immediately whenever product, color variant, lens variety, or saved photo mounts
   useEffect(() => {
     if (!product || !supportsTryOn) return undefined;
     let cancelled = false;
@@ -146,7 +163,7 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
       photoPoseRef.current = saved.pose;
     }
 
-    preloadEyewearSprite(product, selectedVariant)
+    preloadEyewearSprite(product, selectedVariant, lensPreview)
       .then(() => {
         if (cancelled) return;
         if (engineState === 'photo_active' && photoImgRef.current && photoPoseRef.current) {
@@ -158,7 +175,7 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
     return () => {
       cancelled = true;
     };
-  }, [engineState, product, selectedVariant, supportsTryOn, renderCanvasFrame]);
+  }, [engineState, product, selectedVariant, lensPreview, supportsTryOn, renderCanvasFrame]);
 
   const startTrackingLoop = useCallback(() => {
     const loop = (now) => {
@@ -226,9 +243,11 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
           video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 720 } },
           audio: false,
         }),
-        preloadEyewearSprite(stateRef.current.product, stateRef.current.selectedVariant).catch(
-          () => {}
-        ),
+        preloadEyewearSprite(
+          stateRef.current.product,
+          stateRef.current.selectedVariant,
+          stateRef.current.lensPreview
+        ).catch(() => {}),
       ]);
 
       videoLandmarkerRef.current = landmarker;
@@ -280,9 +299,11 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
       const [landmarker, prepared] = await Promise.all([
         getFaceLandmarker('IMAGE'),
         preparePortraitForTryOn(file, 900, 0.88),
-        preloadEyewearSprite(stateRef.current.product, stateRef.current.selectedVariant).catch(
-          () => {}
-        ),
+        preloadEyewearSprite(
+          stateRef.current.product,
+          stateRef.current.selectedVariant,
+          stateRef.current.lensPreview
+        ).catch(() => {}),
       ]);
 
       imageLandmarkerRef.current = landmarker;
@@ -476,9 +497,59 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
           <VariantFrameImage
             src={activeImage || product.primary_image}
             variant={selectedVariant}
+            lensPreview={lensPreview}
             alt={`${product.name}${selectedVariant ? ` in ${selectedVariant.color_name}` : ''}`}
             loading="eager"
           />
+        )}
+
+        {/* Live Optical Lens Preview Indicator & Photochromic Indoor/Outdoor Toggle */}
+        {lensPreview && lensPreview !== 'none' && !isBusy && (
+          <div
+            style={{
+              position: 'absolute',
+              right: 10,
+              bottom: 10,
+              zIndex: 4,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            {isPhotochromic && (
+              <button
+                type="button"
+                onClick={onTogglePhotochromic}
+                style={{
+                  padding: '5px 10px',
+                  borderRadius: 999,
+                  border: '1px solid rgba(255,255,255,0.28)',
+                  background: photochromicDark ? 'rgba(15, 23, 30, 0.86)' : 'rgba(255, 255, 255, 0.94)',
+                  color: photochromicDark ? '#ffffff' : '#11181c',
+                  fontSize: 10.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  boxShadow: '0 4px 12px rgba(0,0,0,0.16)',
+                }}
+              >
+                <Sun size={11} />
+                {photochromicDark ? 'Outdoor UV (Tap for Indoor)' : 'Indoor Clear (Tap for Sun)'}
+              </button>
+            )}
+            <span
+              className="tryon-hud-pill"
+              style={{
+                fontSize: 10.5,
+                background: 'rgba(14, 77, 69, 0.9)',
+                borderColor: 'rgba(255,255,255,0.2)',
+              }}
+            >
+              LENS: {lensLabel || lensPreview}
+            </span>
+          </div>
         )}
 
         <canvas
