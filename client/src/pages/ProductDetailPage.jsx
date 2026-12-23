@@ -210,12 +210,20 @@ export default function ProductDetailPage() {
     }
   };
 
-  const handleAddCurrentSelection = async () => {
+  const handleAddCurrentSelection = async ({
+    overrideRxMode = null,
+    overrideSavedRx = null,
+    overrideManualRx = null,
+  } = {}) => {
     if (!selectedLensPkg) {
       return handleAddFrameOnly();
     }
     setAddingBusy(true);
     try {
+      const effRxMode = overrideRxMode || rxMode;
+      const effSavedRx = overrideSavedRx || savedRx;
+      const effManualRx = overrideManualRx || manualRx;
+
       let lensTypeId = selectedLensPkg.lensTypeId;
       // Fallback fetch if lenses catalog had not resolved yet
       if (!lensTypeId) {
@@ -225,38 +233,38 @@ export default function ProductDetailPage() {
         lensTypeId = match?.lensTypeId || null;
       }
 
-      let prescriptionId = savedRx?.id || null;
+      let prescriptionId = effSavedRx?.id || null;
       let powerSummary = 'Submit Prescription After Checkout';
 
-      if (rxMode === 'zero_power' && selectedLensPkg.supportsZeroPower) {
+      if (effRxMode === 'zero_power' && selectedLensPkg.supportsZeroPower) {
         prescriptionId = null;
         powerSummary = 'Zero Power (Non-Prescription)';
-      } else if (rxMode === 'manual') {
-        if (!prescriptionId && manualRx.patient_name?.trim().length >= 2) {
+      } else if (effRxMode === 'manual') {
+        if (!prescriptionId && effManualRx.patient_name?.trim().length >= 2) {
           const rxRes = await apiRequest('/api/prescriptions/manual', {
             method: 'POST',
             body: {
-              patient_name: manualRx.patient_name.trim(),
-              od_sph: manualRx.od_sph || '0.00',
-              od_cyl: manualRx.od_cyl || '0.00',
-              od_axis: Number(manualRx.od_cyl || 0) !== 0 ? String(manualRx.od_axis || '') : '',
-              od_add: selectedLensPkg.needsAddPower ? manualRx.od_add || '+1.50' : '',
-              os_sph: manualRx.os_sph || '0.00',
-              os_cyl: manualRx.os_cyl || '0.00',
-              os_axis: Number(manualRx.os_cyl || 0) !== 0 ? String(manualRx.os_axis || '') : '',
-              os_add: selectedLensPkg.needsAddPower ? manualRx.os_add || '+1.50' : '',
-              pd_single: manualRx.pd_single || '63.0',
-              prescription_date: manualRx.prescription_date || new Date().toISOString().slice(0, 10),
+              patient_name: effManualRx.patient_name.trim(),
+              od_sph: effManualRx.od_sph || '0.00',
+              od_cyl: effManualRx.od_cyl || '0.00',
+              od_axis: Number(effManualRx.od_cyl || 0) !== 0 ? String(effManualRx.od_axis || '') : '',
+              od_add: selectedLensPkg.needsAddPower ? effManualRx.od_add || '+1.50' : '',
+              os_sph: effManualRx.os_sph || '0.00',
+              os_cyl: effManualRx.os_cyl || '0.00',
+              os_axis: Number(effManualRx.os_cyl || 0) !== 0 ? String(effManualRx.os_axis || '') : '',
+              os_add: selectedLensPkg.needsAddPower ? effManualRx.os_add || '+1.50' : '',
+              pd_single: effManualRx.pd_single || '63.0',
+              prescription_date: effManualRx.prescription_date || new Date().toISOString().slice(0, 10),
               notes: `Product page Rx (${selectedLensPkg.name})`,
             },
           });
           prescriptionId = rxRes?.prescription?.id || null;
           if (rxRes?.prescription) setSavedRx(rxRes.prescription);
         }
-        powerSummary = `Manual Rx (OD ${manualRx.od_sph} / OS ${manualRx.os_sph} • PD ${manualRx.pd_single}mm)`;
-      } else if (rxMode === 'upload' && savedRx?.id) {
-        prescriptionId = savedRx.id;
-        powerSummary = `Uploaded Rx (${savedRx.original_filename || 'File attached'})`;
+        powerSummary = `Manual Rx (OD ${effManualRx.od_sph} / OS ${effManualRx.os_sph} • PD ${effManualRx.pd_single}mm)`;
+      } else if (effRxMode === 'upload' && effSavedRx?.id) {
+        prescriptionId = effSavedRx.id;
+        powerSummary = `Uploaded Rx (${effSavedRx.original_filename || 'File attached'})`;
       } else {
         try {
           const rxRes = await apiRequest('/api/prescriptions/submit-later', {
@@ -394,257 +402,93 @@ export default function ProductDetailPage() {
                 </div>
               )}
 
-              {/* LENSKART-STYLE LIVE LENS VARIETY PICKER (Frame Only + 5 Optical Lens Varieties) */}
-              {isOpticalFrame && (
+              {/* Compact Applied Lens Banner (shown cleanly only after choosing a lens in the 3-step drawer) */}
+              {isOpticalFrame && selectedLensPkg && (
                 <div
-                  className="card-box"
                   style={{
-                    background: 'var(--bg-ivory)',
-                    padding: '15px 16px',
-                    marginBottom: 18,
-                    border: '1px solid var(--border)',
+                    padding: '12px 14px',
                     borderRadius: 8,
+                    background: '#f3faf8',
+                    border: '1.5px solid var(--accent)',
+                    marginBottom: 16,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
                   }}
                 >
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: 10,
-                      flexWrap: 'wrap',
-                      marginBottom: 12,
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
                       <Glasses size={15} color="var(--accent)" />
-                      <span
-                        style={{
-                          fontSize: 11.5,
-                          fontWeight: 700,
-                          letterSpacing: '0.1em',
-                          textTransform: 'uppercase',
-                          color: 'var(--ink)',
-                        }}
-                      >
-                        Try &amp; Choose Lens Variety
+                      <span style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink)' }}>
+                        {selectedLensPkg.name} (+{formatCAD(lensAddonPrice)})
                       </span>
                     </div>
                     <button
                       type="button"
-                      onClick={() => setLensDrawerOpen(true)}
+                      onClick={() => setSelectedPackageId('frame-only')}
                       style={{
                         background: 'none',
                         border: 'none',
                         padding: 0,
-                        fontSize: 12,
+                        fontSize: 11.5,
                         fontWeight: 600,
-                        color: 'var(--accent)',
+                        color: 'var(--ink-muted)',
                         textDecoration: 'underline',
                         cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 4,
                       }}
                     >
-                      <SlidersHorizontal size={12} /> Compare All 5 Specs
+                      Remove Lenses (Frame Only)
                     </button>
                   </div>
 
-                  {/* Compact 2-Column Grid: Frame Only + 5 Lens Varieties */}
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                      gap: 8,
-                    }}
-                  >
-                    {/* Tile 0: Frame Only */}
-                    <button
-                      type="button"
-                      onClick={() => setSelectedPackageId('frame-only')}
-                      style={{
-                        textAlign: 'left',
-                        padding: '10px 11px',
-                        borderRadius: 6,
-                        border:
-                          selectedPackageId === 'frame-only'
-                            ? '2px solid var(--accent)'
-                            : '1px solid var(--border)',
-                        background: selectedPackageId === 'frame-only' ? '#ffffff' : '#fafaf8',
-                        boxShadow:
-                          selectedPackageId === 'frame-only'
-                            ? '0 4px 12px rgba(14, 77, 69, 0.12)'
-                            : 'none',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                        <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink)' }}>
-                          Frame Only
-                        </span>
-                        <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--accent)' }}>
-                          +C$ 0
-                        </span>
-                      </div>
-                      <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
-                        No lenses • Demo clear
-                      </div>
-                    </button>
-
-                    {/* Tiles 1–5: 5 Curated Optical Lens Varieties */}
-                    {lensPackages.map((pkg) => {
-                      const isActive = selectedPackageId === pkg.id;
-                      return (
-                        <button
-                          key={pkg.id}
-                          type="button"
-                          onClick={() => setSelectedPackageId(pkg.id)}
-                          style={{
-                            textAlign: 'left',
-                            padding: '10px 11px',
-                            borderRadius: 6,
-                            border: isActive ? '2px solid var(--accent)' : '1px solid var(--border)',
-                            background: isActive ? '#ffffff' : '#fafaf8',
-                            boxShadow: isActive ? '0 4px 12px rgba(14, 77, 69, 0.12)' : 'none',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                            <span
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 5,
-                                fontSize: 12.5,
-                                fontWeight: 600,
-                                color: isActive ? 'var(--accent)' : 'var(--ink)',
-                                minWidth: 0,
-                              }}
-                            >
-                              <span
-                                style={{
-                                  width: 8,
-                                  height: 8,
-                                  borderRadius: '50%',
-                                  background: pkg.previewChipColor,
-                                  flexShrink: 0,
-                                }}
-                              />
-                              <span
-                                style={{
-                                  whiteSpace: 'nowrap',
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                }}
-                              >
-                                {pkg.shortName}
-                              </span>
-                            </span>
-                            <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ink)', flexShrink: 0 }}>
-                              +C$ {Math.round(pkg.addonPriceCad)}
-                            </span>
-                          </div>
-                          <div
-                            style={{
-                              fontSize: 10.5,
-                              color: 'var(--ink-muted)',
-                              marginTop: 2,
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                            }}
-                          >
-                            {pkg.indexLabel} • {pkg.powerRange}
-                          </div>
-                        </button>
-                      );
-                    })}
+                  <div style={{ fontSize: 12, color: 'var(--ink-body)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <span>
+                      {selectedLensPkg.indexLabel}
+                      {rxMode === 'zero_power'
+                        ? ' • Zero Power (0.00)'
+                        : savedRx?.od_sph
+                        ? ` • Power: OD ${savedRx.od_sph} / OS ${savedRx.os_sph} (PD ${savedRx.pd_single || manualRx.pd_single}mm)`
+                        : savedRx?.original_filename
+                        ? ` • Rx Uploaded (${savedRx.original_filename})`
+                        : ' • Power: Submit After Checkout'}
+                    </span>
+                    {selectedLensPkg.isPhotochromic && (
+                      <button
+                        type="button"
+                        onClick={() => setPhotochromicDark((v) => !v)}
+                        className="btn btn-outline btn-sm"
+                        style={{ padding: '3px 9px', fontSize: 11 }}
+                      >
+                        <Sun size={11} /> {photochromicDark ? 'Preview Indoor Clear' : 'Preview Outdoor UV'}
+                      </button>
+                    )}
                   </div>
-
-                  {/* Active Lens Quick Summary + Photochromic Indoor/Outdoor Preview Toggle */}
-                  {selectedLensPkg ? (
-                    <div
-                      style={{
-                        marginTop: 10,
-                        paddingTop: 10,
-                        borderTop: '1px solid var(--border)',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: 10,
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <div style={{ fontSize: 12, color: 'var(--ink-body)', flex: 1, minWidth: 180 }}>
-                        <strong style={{ color: 'var(--ink)' }}>{selectedLensPkg.name}:</strong>{' '}
-                        {selectedLensPkg.tagline}
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        {selectedLensPkg.isPhotochromic && (
-                          <button
-                            type="button"
-                            onClick={() => setPhotochromicDark((v) => !v)}
-                            className="btn btn-outline btn-sm"
-                            style={{ padding: '4px 9px', fontSize: 11 }}
-                          >
-                            <Sun size={12} /> {photochromicDark ? 'Switch to Indoor' : 'Switch to Sun UV'}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRxMode('manual');
-                            setLensDrawerOpen(true);
-                          }}
-                          className="btn btn-outline btn-sm"
-                          style={{ padding: '4px 9px', fontSize: 11 }}
-                        >
-                          <FileText size={12} /> Enter Rx Points
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div
-                      style={{
-                        marginTop: 10,
-                        fontSize: 11.5,
-                        color: 'var(--ink-muted)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                      }}
-                    >
-                      <Sparkles size={12} color="var(--accent)" />
-                      Tap any lens above to preview it live on the frame &amp; on your face in Virtual Try-On.
-                    </div>
-                  )}
                 </div>
               )}
 
-              {/* Primary CTAs — Opens In-Page Lens & Rx Drawer + Dynamic Button Label (Frame Only vs Frame + Lens) */}
+              {/* Primary CTAs — Clean Screenshot-1 Layout + Exact 3-Step Lens Drawer + Dynamic Add Button */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 26 }}>
                 {isOpticalFrame ? (
                   <>
-                    {/* Button 1: Opens On-Page Lens & Prescription Selector Drawer (Never leaves this page!) */}
+                    {/* Button 1: Opens Exact 3-Step Slide-Over Drawer (1. Power Type -> 2. Lenses -> 3. Add Power) */}
                     <button
                       type="button"
                       className="btn btn-primary btn-full"
                       onClick={() => setLensDrawerOpen(true)}
                     >
                       {selectedLensPkg
-                        ? `Change Lens & Prescription (${selectedLensPkg.shortName}) →`
+                        ? `Change Lenses & Eye Power (${selectedLensPkg.shortName}) →`
                         : 'Select Lenses & Prescription →'}
                     </button>
 
-                    {/* Button 2: Dynamically changes from "Add Frame Only" -> "Add to Bag (Frame + Lens)" when a lens is selected! */}
+                    {/* Button 2: Dynamically changes from "Add Frame Only" -> "Add Frame + <Lens>" once a lens is selected! */}
                     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                       <button
                         type="button"
                         className={selectedLensPkg ? 'btn btn-accent' : 'btn btn-outline'}
                         style={{ flex: 1.25 }}
                         disabled={addingBusy}
-                        onClick={handleAddCurrentSelection}
+                        onClick={() => handleAddCurrentSelection()}
                       >
                         <ShoppingBag size={15} />
                         {addingBusy
@@ -678,40 +522,6 @@ export default function ProductDetailPage() {
                         />
                       </button>
                     </div>
-
-                    {selectedLensPkg && (
-                      <div
-                        style={{
-                          fontSize: 12,
-                          color: 'var(--ink-muted)',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: 8,
-                          flexWrap: 'wrap',
-                        }}
-                      >
-                        <span>
-                          Configured with <strong style={{ color: 'var(--accent)' }}>{selectedLensPkg.name}</strong>
-                          {savedRx?.od_sph ? ` (OD ${savedRx.od_sph} / OS ${savedRx.os_sph})` : ''}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedPackageId('frame-only')}
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            padding: 0,
-                            fontSize: 12,
-                            color: 'var(--ink)',
-                            textDecoration: 'underline',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          Switch back to Frame Only ({formatCAD(framePrice)})
-                        </button>
-                      </div>
-                    )}
                   </>
                 ) : (
                   <>
@@ -824,7 +634,7 @@ export default function ProductDetailPage() {
         </div>
       </section>
 
-      {/* Lenskart-Style Slide-Over Lens Comparison & Prescription Points Drawer */}
+      {/* Exact 3-Step Lenskart-Style Slide-Over Drawer: 1. Power Type -> 2. Lenses -> 3. Add Power */}
       <LensSelectorDrawer
         open={lensDrawerOpen}
         onClose={() => setLensDrawerOpen(false)}
@@ -843,6 +653,7 @@ export default function ProductDetailPage() {
         onTogglePhotochromic={() => setPhotochromicDark((v) => !v)}
         activeLensPreview={activeLensPreview}
         onAddConfigured={handleAddCurrentSelection}
+        onAddFrameOnly={handleAddFrameOnly}
         addingBusy={addingBusy}
       />
 
