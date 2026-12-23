@@ -509,11 +509,13 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
             style={{
               position: 'absolute',
               right: 10,
-              bottom: 10,
+              ...(isStageLive ? { top: 46 } : { bottom: 10 }),
               zIndex: 4,
               display: 'flex',
               alignItems: 'center',
               gap: 6,
+              flexWrap: 'wrap',
+              justifyContent: 'flex-end',
             }}
           >
             {isPhotochromic && (
