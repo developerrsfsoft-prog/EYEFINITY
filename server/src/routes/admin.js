@@ -18,11 +18,46 @@ router.use((_req, res, next) => {
 });
 router.use(requireAdmin);
 
+let inventoryColsEnsured = false;
+async function ensureInventoryColumns(db) {
+  if (inventoryColsEnsured) return;
+  for (const sql of [
+    'ALTER TABLE products ADD COLUMN stock_quantity INTEGER NOT NULL DEFAULT 25',
+    'ALTER TABLE products ADD COLUMN sold_count INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE products ADD COLUMN low_stock_threshold INTEGER NOT NULL DEFAULT 5',
+  ]) {
+    try {
+      await db.run(sql);
+    } catch {
+      // Ignore duplicate column error if already migrated
+    }
+  }
+  inventoryColsEnsured = true;
+}
+
+function attachInventoryMeta(p) {
+  const remaining = Math.max(0, Number(p.stock_quantity ?? 25));
+  const sold = Math.max(0, Number(p.sold_count ?? 0));
+  const threshold = Math.max(0, Number(p.low_stock_threshold ?? 5));
+  const state =
+    remaining <= 0 ? 'out_of_stock' : remaining <= threshold ? 'low_stock' : 'in_stock';
+  return {
+    ...p,
+    stock_quantity: remaining,
+    remaining_stock: remaining,
+    sold_count: sold,
+    total_stock: remaining + sold,
+    low_stock_threshold: threshold,
+    stock_state: state,
+  };
+}
+
 // 1. Dashboard Overview KPIs & Analytics
 router.get(
   '/dashboard',
   asyncHandler(async (_req, res) => {
     const db = getDb();
+    await ensureInventoryColumns(db);
     const [
       orderStats,
       customerStats,
@@ -49,7 +84,13 @@ router.get(
         `SELECT COUNT(*) AS total_products,
                 SUM(CASE WHEN is_visible = 1 THEN 1 ELSE 0 END) AS visible_products,
                 SUM(CASE WHEN product_type = 'eyeglasses' THEN 1 ELSE 0 END) AS eyeglasses_count,
-                SUM(CASE WHEN product_type = 'sunglasses' THEN 1 ELSE 0 END) AS sunglasses_count
+                SUM(CASE WHEN product_type = 'sunglasses' THEN 1 ELSE 0 END) AS sunglasses_count,
+                SUM(CASE WHEN stock_quantity > low_stock_threshold THEN 1 ELSE 0 END) AS in_stock_products,
+                SUM(CASE WHEN stock_quantity > 0 AND stock_quantity <= low_stock_threshold THEN 1 ELSE 0 END) AS low_stock_products,
+                SUM(CASE WHEN stock_quantity <= 0 THEN 1 ELSE 0 END) AS out_of_stock_products,
+                COALESCE(SUM(stock_quantity), 0) AS total_remaining_units,
+                COALESCE(SUM(sold_count), 0) AS total_sold_units,
+                COALESCE(SUM(stock_quantity + sold_count), 0) AS total_stock_units
          FROM products`
       ),
       db.get(
@@ -139,11 +180,12 @@ router.get(
   })
 );
 
-// 2. Product Management CRUD + Image Upload
+// 2. Product Management CRUD + Image Upload + Stock Inventory
 router.get(
   '/products',
   asyncHandler(async (_req, res) => {
     const db = getDb();
+    await ensureInventoryColumns(db);
     const rows = await db.all(
       `SELECT p.*, c.name AS category_name, c.slug AS category_slug,
               fs.name AS shape_name, fs.slug AS shape_slug
@@ -152,7 +194,8 @@ router.get(
        LEFT JOIN frame_shapes fs ON fs.id = p.frame_shape_id
        ORDER BY p.sort_order ASC, p.id DESC`
     );
-    res.json({ products: await hydrateProducts(db, rows) });
+    const hydrated = (await hydrateProducts(db, rows)).map(attachInventoryMeta);
+    res.json({ products: hydrated });
   })
 );
 
@@ -182,6 +225,9 @@ const productSchema = z.object({
   tryon_supported: z.boolean().optional().default(false),
   tryon_style_key: z.string().max(40).optional().default('rectangle'),
   tryon_color_hex: z.string().max(20).optional().default('#1A1A1A'),
+  stock_quantity: z.number().int().min(0).optional().default(25),
+  sold_count: z.number().int().min(0).optional().default(0),
+  low_stock_threshold: z.number().int().min(0).optional().default(5),
   primary_image_url: z.string().max(400).optional(),
   variants: z
     .array(
@@ -213,14 +259,22 @@ router.post(
         : '');
 
     try {
+      await ensureInventoryColumns(getDb());
+      const stockStatus =
+        d.stock_quantity <= 0
+          ? 'out_of_stock'
+          : d.stock_quantity <= d.low_stock_threshold
+          ? 'low_stock'
+          : 'in_stock';
       const product = await withTransaction(async (tx) => {
         const info = await tx.run(
           `INSERT INTO products (
             sku, name, slug, category_id, frame_shape_id, product_type, subtitle, description,
             material, price_cad, badge, lens_width_mm, bridge_width_mm, temple_length_mm,
             frame_width_mm, measurement_code, fit_category, is_featured, is_visible,
-            is_placeholder, tryon_supported, tryon_style_key, tryon_color_hex
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            is_placeholder, tryon_supported, tryon_style_key, tryon_color_hex,
+            stock_quantity, sold_count, low_stock_threshold, stock_status
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           sanitizeText(d.sku, 60),
           sanitizeText(d.name, 160),
           slug,
@@ -243,7 +297,11 @@ router.post(
           d.is_placeholder ? 1 : 0,
           d.tryon_supported ? 1 : 0,
           sanitizeText(d.tryon_style_key, 40),
-          sanitizeText(d.tryon_color_hex, 20)
+          sanitizeText(d.tryon_color_hex, 20),
+          d.stock_quantity,
+          d.sold_count,
+          d.low_stock_threshold,
+          stockStatus
         );
         const pid = Number(info.lastInsertRowid);
 
@@ -286,7 +344,7 @@ router.post(
            WHERE p.id = ?`,
           pid
         );
-        return (await hydrateProducts(tx, [row]))[0];
+        return attachInventoryMeta((await hydrateProducts(tx, [row]))[0]);
       });
       res.status(201).json({ product });
     } catch (err) {
@@ -308,6 +366,7 @@ router.put(
         .json({ error: parsed.error.issues[0]?.message || 'Invalid update payload.' });
     }
     const db = getDb();
+    await ensureInventoryColumns(db);
     const existing = await db.get('SELECT * FROM products WHERE id = ?', pid);
     if (!existing) return res.status(404).json({ error: 'Product not found.' });
 
@@ -319,6 +378,17 @@ router.put(
         ? `${d.lens_width_mm} □ ${d.bridge_width_mm} - ${d.temple_length_mm}`
         : existing.measurement_code;
 
+    const nextStockQty =
+      d.stock_quantity !== undefined ? Math.max(0, d.stock_quantity) : Number(existing.stock_quantity ?? 25);
+    const nextSoldCount =
+      d.sold_count !== undefined ? Math.max(0, d.sold_count) : Number(existing.sold_count ?? 0);
+    const nextLowThresh =
+      d.low_stock_threshold !== undefined
+        ? Math.max(0, d.low_stock_threshold)
+        : Number(existing.low_stock_threshold ?? 5);
+    const nextStockStatus =
+      nextStockQty <= 0 ? 'out_of_stock' : nextStockQty <= nextLowThresh ? 'low_stock' : 'in_stock';
+
     await db.run(
       `UPDATE products SET
         sku = ?, name = ?, slug = ?, category_id = ?, frame_shape_id = ?, product_type = ?,
@@ -326,6 +396,7 @@ router.put(
         lens_width_mm = ?, bridge_width_mm = ?, temple_length_mm = ?, frame_width_mm = ?,
         measurement_code = ?, fit_category = ?, is_featured = ?, is_visible = ?,
         is_placeholder = ?, tryon_supported = ?, tryon_style_key = ?, tryon_color_hex = ?,
+        stock_quantity = ?, sold_count = ?, low_stock_threshold = ?, stock_status = ?,
         updated_at = datetime('now')
        WHERE id = ?`,
       d.sku ?? existing.sku,
@@ -351,6 +422,10 @@ router.put(
       d.tryon_supported !== undefined ? (d.tryon_supported ? 1 : 0) : existing.tryon_supported,
       d.tryon_style_key ?? existing.tryon_style_key,
       d.tryon_color_hex ?? existing.tryon_color_hex,
+      nextStockQty,
+      nextSoldCount,
+      nextLowThresh,
+      nextStockStatus,
       pid
     );
 
@@ -397,7 +472,52 @@ router.put(
        WHERE p.id = ?`,
       pid
     );
-    res.json({ product: (await hydrateProducts(db, [row]))[0] });
+    res.json({ product: attachInventoryMeta((await hydrateProducts(db, [row]))[0]) });
+  })
+);
+
+router.patch(
+  '/products/:id/stock',
+  asyncHandler(async (req, res) => {
+    const pid = Number(req.params.id);
+    const db = getDb();
+    await ensureInventoryColumns(db);
+    const existing = await db.get('SELECT * FROM products WHERE id = ?', pid);
+    if (!existing) return res.status(404).json({ error: 'Product not found.' });
+
+    let nextStock = Number(existing.stock_quantity ?? 25);
+    if (req.body?.stock_quantity !== undefined) {
+      nextStock = Math.max(0, parseInt(req.body.stock_quantity, 10) || 0);
+    } else if (req.body?.add_stock !== undefined) {
+      nextStock = Math.max(0, nextStock + (parseInt(req.body.add_stock, 10) || 0));
+    }
+
+    const nextSold =
+      req.body?.sold_count !== undefined
+        ? Math.max(0, parseInt(req.body.sold_count, 10) || 0)
+        : Number(existing.sold_count ?? 0);
+
+    const nextThreshold =
+      req.body?.low_stock_threshold !== undefined
+        ? Math.max(0, parseInt(req.body.low_stock_threshold, 10) || 0)
+        : Number(existing.low_stock_threshold ?? 5);
+
+    const nextStatus =
+      nextStock <= 0 ? 'out_of_stock' : nextStock <= nextThreshold ? 'low_stock' : 'in_stock';
+
+    await db.run(
+      `UPDATE products
+       SET stock_quantity = ?, sold_count = ?, low_stock_threshold = ?, stock_status = ?, updated_at = datetime('now')
+       WHERE id = ?`,
+      nextStock,
+      nextSold,
+      nextThreshold,
+      nextStatus,
+      pid
+    );
+
+    const updated = await db.get('SELECT * FROM products WHERE id = ?', pid);
+    res.json({ product: attachInventoryMeta(updated) });
   })
 );
 
@@ -891,6 +1011,50 @@ router.patch(
       d.admin_notes !== undefined ? sanitizeText(d.admin_notes, 1000) : existing.admin_notes,
       id
     );
+
+    // Auto-restore product stock if an active order is cancelled (or deduct if re-opened)
+    if (d.order_status && d.order_status !== existing.order_status) {
+      await ensureInventoryColumns(db);
+      const items = await db.all(
+        'SELECT product_id, quantity FROM order_items WHERE order_id = ? AND product_id IS NOT NULL',
+        id
+      );
+      if (d.order_status === 'cancelled' && existing.order_status !== 'cancelled') {
+        for (const it of items) {
+          await db.run(
+            `UPDATE products
+             SET stock_quantity = stock_quantity + ?,
+                 sold_count = CASE WHEN (sold_count - ?) < 0 THEN 0 ELSE (sold_count - ?) END,
+                 stock_status = CASE WHEN (stock_quantity + ?) <= low_stock_threshold THEN 'low_stock' ELSE 'in_stock' END,
+                 updated_at = datetime('now')
+             WHERE id = ?`,
+            it.quantity,
+            it.quantity,
+            it.quantity,
+            it.quantity,
+            it.product_id
+          );
+        }
+      } else if (existing.order_status === 'cancelled' && d.order_status !== 'cancelled') {
+        for (const it of items) {
+          await db.run(
+            `UPDATE products
+             SET stock_quantity = CASE WHEN (stock_quantity - ?) < 0 THEN 0 ELSE (stock_quantity - ?) END,
+                 sold_count = sold_count + ?,
+                 stock_status = CASE WHEN (stock_quantity - ?) <= 0 THEN 'out_of_stock' WHEN (stock_quantity - ?) <= low_stock_threshold THEN 'low_stock' ELSE 'in_stock' END,
+                 updated_at = datetime('now')
+             WHERE id = ?`,
+            it.quantity,
+            it.quantity,
+            it.quantity,
+            it.quantity,
+            it.quantity,
+            it.product_id
+          );
+        }
+      }
+    }
+
     res.json({ order: await hydrateOrderById(db, id) });
   })
 );

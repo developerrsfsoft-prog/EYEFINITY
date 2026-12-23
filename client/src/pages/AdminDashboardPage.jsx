@@ -61,6 +61,9 @@ const EMPTY_PRODUCT = {
   tryon_supported: true,
   tryon_style_key: 'rectangle',
   tryon_color_hex: '#191C1F',
+  stock_quantity: 25,
+  sold_count: 0,
+  low_stock_threshold: 5,
   primary_image_url: '/assets/tryon/front-rectangle.jpg',
   variants: [
     { color_name: 'Matte Onyx', color_hex: '#191C1F', sku_suffix: 'BLK', is_default: true },
@@ -122,6 +125,7 @@ export default function AdminDashboardPage() {
   const [prodSearch, setProdSearch] = useState('');
   const [prodCatFilter, setProdCatFilter] = useState('');
   const [prodVisFilter, setProdVisFilter] = useState('all');
+  const [prodStockFilter, setProdStockFilter] = useState('all');
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState('');
   const [customerSearch, setCustomerSearch] = useState('');
@@ -250,6 +254,35 @@ export default function AdminDashboardPage() {
     [orders, detailOrderId]
   );
 
+  // Live Inventory KPIs computed directly from loaded products (always 100% synced)
+  const inventorySummary = useMemo(() => {
+    let totalProducts = products.length;
+    let inStockProducts = 0;
+    let lowStockProducts = 0;
+    let outOfStockProducts = 0;
+    let totalRemaining = 0;
+    let totalSold = 0;
+    for (const p of products) {
+      const rem = Math.max(0, Number(p.stock_quantity ?? 25));
+      const sold = Math.max(0, Number(p.sold_count ?? 0));
+      const thresh = Math.max(0, Number(p.low_stock_threshold ?? 5));
+      totalRemaining += rem;
+      totalSold += sold;
+      if (rem <= 0) outOfStockProducts++;
+      else if (rem <= thresh) lowStockProducts++;
+      else inStockProducts++;
+    }
+    return {
+      totalProducts,
+      inStockProducts,
+      lowStockProducts,
+      outOfStockProducts,
+      totalRemaining,
+      totalSold,
+      totalStocked: totalRemaining + totalSold,
+    };
+  }, [products]);
+
   // Filtered lists
   const filteredProducts = useMemo(() => {
     const q = prodSearch.trim().toLowerCase();
@@ -257,13 +290,14 @@ export default function AdminDashboardPage() {
       if (prodCatFilter && String(p.category_id) !== prodCatFilter) return false;
       if (prodVisFilter === 'visible' && !p.is_visible) return false;
       if (prodVisFilter === 'hidden' && p.is_visible) return false;
+      if (prodStockFilter !== 'all' && p.stock_state !== prodStockFilter) return false;
       if (q) {
         const hay = `${p.name} ${p.sku} ${p.category_name} ${p.shape_name || ''} ${p.material || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [products, prodSearch, prodCatFilter, prodVisFilter]);
+  }, [products, prodSearch, prodCatFilter, prodVisFilter, prodStockFilter]);
 
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
@@ -412,6 +446,9 @@ export default function AdminDashboardPage() {
       tryon_supported: Boolean(p.tryon_supported),
       tryon_style_key: p.tryon_style_key || 'rectangle',
       tryon_color_hex: p.tryon_color_hex || '#191C1F',
+      stock_quantity: Number(p.stock_quantity ?? 25),
+      sold_count: Number(p.sold_count ?? 0),
+      low_stock_threshold: Number(p.low_stock_threshold ?? 5),
       primary_image_url: p.primary_image || '',
       variants: (p.variants || []).length
         ? p.variants.map((v) => ({
@@ -436,6 +473,9 @@ export default function AdminDashboardPage() {
       bridge_width_mm: prodForm.bridge_width_mm ? Number(prodForm.bridge_width_mm) : null,
       temple_length_mm: prodForm.temple_length_mm ? Number(prodForm.temple_length_mm) : null,
       frame_width_mm: prodForm.frame_width_mm ? Number(prodForm.frame_width_mm) : null,
+      stock_quantity: Math.max(0, Number(prodForm.stock_quantity ?? 25)),
+      sold_count: Math.max(0, Number(prodForm.sold_count ?? 0)),
+      low_stock_threshold: Math.max(0, Number(prodForm.low_stock_threshold ?? 5)),
       variants: (prodForm.variants || []).filter((v) => v.color_name.trim()),
     };
     try {
@@ -470,6 +510,19 @@ export default function AdminDashboardPage() {
         method: 'PATCH',
       });
       notify(`${p.name} is now ${res.is_visible ? 'visible' : 'hidden'} on the storefront.`);
+      await loadAllAdmin();
+    } catch (err) {
+      notify(err.message);
+    }
+  };
+
+  const handleAdjustProductStock = async (p, delta) => {
+    try {
+      const res = await apiRequest(`/api/admin/products/${p.id}/stock`, {
+        method: 'PATCH',
+        body: { add_stock: delta },
+      });
+      notify(`${p.name}: Remaining stock is now ${res.product?.stock_quantity ?? ''}.`);
       await loadAllAdmin();
     } catch (err) {
       notify(err.message);
@@ -983,6 +1036,70 @@ export default function AdminDashboardPage() {
           {/* ================= 1. OVERVIEW & GRAPHS ================= */}
           {tab === 'dashboard' && dash && (
             <div className="admin-tab-panel" style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
+              {/* Live Inventory Verification Summary (Total Products, Total Stock, Sold, Remaining) */}
+              <div className="grid-4" style={{ gap: 14 }}>
+                <div className="card-box" style={{ padding: '16px 18px', borderTop: '3px solid var(--ink)' }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.1em', color: 'var(--ink-muted)', textTransform: 'uppercase' }}>
+                    Total Products
+                  </div>
+                  <div style={{ fontSize: 28, fontWeight: 800, color: 'var(--ink)', margin: '4px 0' }}>
+                    {inventorySummary.totalProducts}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                    <span style={{ color: 'var(--accent)', fontWeight: 600 }}>{inventorySummary.inStockProducts} In Stock</span>
+                    {' • '}
+                    <span style={{ color: '#b54708', fontWeight: 600 }}>{inventorySummary.lowStockProducts} Low</span>
+                    {' • '}
+                    <span style={{ color: '#b42318', fontWeight: 600 }}>{inventorySummary.outOfStockProducts} Out</span>
+                  </div>
+                </div>
+
+                <div className="card-box" style={{ padding: '16px 18px', borderTop: '3px solid #334155' }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.1em', color: 'var(--ink-muted)', textTransform: 'uppercase' }}>
+                    Total Stocked Units
+                  </div>
+                  <div style={{ fontSize: 28, fontWeight: 800, color: '#0f172a', margin: '4px 0' }}>
+                    {inventorySummary.totalStocked.toLocaleString()}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                    Total inventory (Sold + Remaining)
+                  </div>
+                </div>
+
+                <div className="card-box" style={{ padding: '16px 18px', borderTop: '3px solid #0284c7' }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.1em', color: 'var(--ink-muted)', textTransform: 'uppercase' }}>
+                    Total Units Sold
+                  </div>
+                  <div style={{ fontSize: 28, fontWeight: 800, color: '#0369a1', margin: '4px 0' }}>
+                    {inventorySummary.totalSold.toLocaleString()}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                    Auto-tracked on every checkout
+                  </div>
+                </div>
+
+                <div className="card-box" style={{ padding: '16px 18px', borderTop: '3px solid var(--accent)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.1em', color: 'var(--ink-muted)', textTransform: 'uppercase' }}>
+                      Remaining Stock
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTab('products')}
+                      style={{ background: 'none', border: 'none', padding: 0, fontSize: 11, fontWeight: 700, color: 'var(--accent)', textDecoration: 'underline', cursor: 'pointer' }}
+                    >
+                      Manage &rarr;
+                    </button>
+                  </div>
+                  <div style={{ fontSize: 28, fontWeight: 800, color: 'var(--accent)', margin: '4px 0' }}>
+                    {inventorySummary.totalRemaining.toLocaleString()}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                    Units available to sell right now
+                  </div>
+                </div>
+              </div>
+
               <AdminAnalytics stats={dash.stats} analytics={dash.analytics} />
 
               <div className="grid-2" style={{ gap: 20 }}>
@@ -1204,6 +1321,18 @@ export default function AdminDashboardPage() {
                       <label>Temple (mm)</label>
                       <input type="number" className="input" value={prodForm.temple_length_mm} onChange={(e) => setProdForm({ ...prodForm, temple_length_mm: e.target.value })} />
                     </div>
+                    <div className="field">
+                      <label>Remaining Stock *</label>
+                      <input type="number" min="0" className="input" required value={prodForm.stock_quantity} onChange={(e) => setProdForm({ ...prodForm, stock_quantity: e.target.value })} />
+                    </div>
+                    <div className="field">
+                      <label>Units Sold</label>
+                      <input type="number" min="0" className="input" value={prodForm.sold_count} onChange={(e) => setProdForm({ ...prodForm, sold_count: e.target.value })} />
+                    </div>
+                    <div className="field">
+                      <label>Low-Stock Alert Threshold</label>
+                      <input type="number" min="0" className="input" value={prodForm.low_stock_threshold} onChange={(e) => setProdForm({ ...prodForm, low_stock_threshold: e.target.value })} />
+                    </div>
                   </div>
                   <div className="field">
                     <label>Subtitle</label>
@@ -1301,9 +1430,35 @@ export default function AdminDashboardPage() {
                 </form>
               )}
 
+              {/* Live Inventory Verification Strip directly above Products Table */}
+              <div className="grid-4" style={{ gap: 12, marginBottom: 14 }}>
+                <div className="card-box" style={{ padding: '12px 15px' }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ink-muted)', textTransform: 'uppercase' }}>Total Products</div>
+                  <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--ink)' }}>{inventorySummary.totalProducts}</div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                    {inventorySummary.inStockProducts} In Stock • {inventorySummary.lowStockProducts} Low • {inventorySummary.outOfStockProducts} Out
+                  </div>
+                </div>
+                <div className="card-box" style={{ padding: '12px 15px' }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ink-muted)', textTransform: 'uppercase' }}>Total Stocked Units</div>
+                  <div style={{ fontSize: 22, fontWeight: 800, color: '#0f172a' }}>{inventorySummary.totalStocked.toLocaleString()}</div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Sold + Remaining combined</div>
+                </div>
+                <div className="card-box" style={{ padding: '12px 15px' }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ink-muted)', textTransform: 'uppercase' }}>Total Sold</div>
+                  <div style={{ fontSize: 22, fontWeight: 800, color: '#0369a1' }}>{inventorySummary.totalSold.toLocaleString()}</div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Units sold across orders</div>
+                </div>
+                <div className="card-box" style={{ padding: '12px 15px' }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ink-muted)', textTransform: 'uppercase' }}>Remaining Stock</div>
+                  <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--accent)' }}>{inventorySummary.totalRemaining.toLocaleString()}</div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Available in inventory</div>
+                </div>
+              </div>
+
               {/* Search & Filter Bar */}
               <div className="admin-filter-bar">
-                <div style={{ position: 'relative', flex: '1 1 220px' }}>
+                <div style={{ position: 'relative', flex: '1 1 200px' }}>
                   <Search size={14} style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: 'var(--ink-muted)' }} />
                   <input
                     className="input"
@@ -1329,6 +1484,17 @@ export default function AdminDashboardPage() {
                 <select
                   className="select"
                   style={{ width: 'auto', minHeight: 38, fontSize: 13 }}
+                  value={prodStockFilter}
+                  onChange={(e) => setProdStockFilter(e.target.value)}
+                >
+                  <option value="all">All Stock Status</option>
+                  <option value="in_stock">In Stock ({inventorySummary.inStockProducts})</option>
+                  <option value="low_stock">Low Stock ({inventorySummary.lowStockProducts})</option>
+                  <option value="out_of_stock">Out of Stock ({inventorySummary.outOfStockProducts})</option>
+                </select>
+                <select
+                  className="select"
+                  style={{ width: 'auto', minHeight: 38, fontSize: 13 }}
                   value={prodVisFilter}
                   onChange={(e) => setProdVisFilter(e.target.value)}
                 >
@@ -1347,14 +1513,28 @@ export default function AdminDashboardPage() {
                     <tr>
                       <th>Image</th>
                       <th>Product / SKU</th>
-                      <th>Collection / Shape</th>
+                      <th>Collection</th>
                       <th>Price</th>
+                      <th>Inventory (Stock / Sold / Left)</th>
                       <th>Status</th>
                       <th>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredProducts.map((p) => (
+                    {filteredProducts.map((p) => {
+                      const stockBg =
+                        p.stock_state === 'out_of_stock'
+                          ? '#fef3f2'
+                          : p.stock_state === 'low_stock'
+                          ? '#fffaeb'
+                          : '#ecfdf5';
+                      const stockCol =
+                        p.stock_state === 'out_of_stock'
+                          ? '#b42318'
+                          : p.stock_state === 'low_stock'
+                          ? '#b54708'
+                          : '#0e4d45';
+                      return (
                       <tr key={p.id}>
                         <td>
                           <img
@@ -1366,7 +1546,7 @@ export default function AdminDashboardPage() {
                         <td>
                           <strong>{p.name}</strong>
                           <div className="mono-spec">
-                            {p.sku} • {(p.variants || []).length} colors • {(p.images || []).length} img
+                            {p.sku} • {(p.variants || []).length} colors
                           </div>
                         </td>
                         <td>
@@ -1374,6 +1554,57 @@ export default function AdminDashboardPage() {
                           {p.shape_name ? ` • ${p.shape_name}` : ''}
                         </td>
                         <td><strong>{formatCAD(p.price_cad)}</strong></td>
+                        <td>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span
+                                className="badge"
+                                style={{ background: stockBg, color: stockCol, fontSize: 10, padding: '2px 7px' }}
+                              >
+                                {p.stock_state === 'out_of_stock'
+                                  ? 'OUT OF STOCK'
+                                  : p.stock_state === 'low_stock'
+                                  ? 'LOW STOCK'
+                                  : 'IN STOCK'}
+                              </span>
+                              <span style={{ fontSize: 12, color: 'var(--ink-body)' }}>
+                                Total: <strong>{p.total_stock}</strong> • Sold:{' '}
+                                <strong style={{ color: '#0369a1' }}>{p.sold_count}</strong> • Left:{' '}
+                                <strong style={{ color: stockCol }}>{p.remaining_stock}</strong>
+                              </span>
+                            </div>
+                            <div style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-sm"
+                                style={{ padding: '2px 7px', minHeight: 24, fontSize: 11 }}
+                                onClick={() => handleAdjustProductStock(p, -1)}
+                                disabled={p.remaining_stock <= 0}
+                                title="Reduce remaining stock by 1"
+                              >
+                                -1
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-sm"
+                                style={{ padding: '2px 7px', minHeight: 24, fontSize: 11 }}
+                                onClick={() => handleAdjustProductStock(p, 1)}
+                                title="Add 1 to remaining stock"
+                              >
+                                +1
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-sm"
+                                style={{ padding: '2px 7px', minHeight: 24, fontSize: 11, color: 'var(--accent)', borderColor: 'var(--accent)' }}
+                                onClick={() => handleAdjustProductStock(p, 10)}
+                                title="Quick restock +10 units"
+                              >
+                                +10 Restock
+                              </button>
+                            </div>
+                          </div>
+                        </td>
                         <td>
                           <button
                             type="button"
@@ -1424,7 +1655,7 @@ export default function AdminDashboardPage() {
                           </div>
                         </td>
                       </tr>
-                    ))}
+                    );})}
                   </tbody>
                 </table>
               </div>

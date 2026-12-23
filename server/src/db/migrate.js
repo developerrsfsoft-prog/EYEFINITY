@@ -475,6 +475,27 @@ const migrations = [
       ALTER TABLE contact_messages ADD COLUMN replied_at TEXT;
     `,
   },
+  {
+    id: '005_product_inventory_management',
+    sql: `
+      ALTER TABLE products ADD COLUMN stock_quantity INTEGER NOT NULL DEFAULT 25;
+      ALTER TABLE products ADD COLUMN sold_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE products ADD COLUMN low_stock_threshold INTEGER NOT NULL DEFAULT 5;
+      UPDATE products
+      SET sold_count = COALESCE((
+        SELECT SUM(oi.quantity)
+        FROM order_items oi
+        JOIN orders o ON o.id = oi.order_id
+        WHERE oi.product_id = products.id AND o.order_status != 'cancelled'
+      ), 0);
+      UPDATE products
+      SET stock_status = CASE
+        WHEN stock_quantity <= 0 THEN 'out_of_stock'
+        WHEN stock_quantity <= low_stock_threshold THEN 'low_stock'
+        ELSE 'in_stock'
+      END;
+    `,
+  },
 ];
 
 export async function runMigrations() {

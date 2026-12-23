@@ -115,7 +115,7 @@ function ModalShell({ title, eyebrow, onClose, maxWidth = 760, children, footer 
   );
 }
 
-/* 1. PRODUCT DETAIL MODAL (Full Gallery Upload/Primary/Delete + Specs + Quick Actions) */
+/* 1. PRODUCT DETAIL MODAL (Full Inventory Control + Gallery Upload/Primary/Delete + Specs) */
 export function ProductDetailModal({
   product,
   onClose,
@@ -125,7 +125,39 @@ export function ProductDetailModal({
   notify,
 }) {
   const [busy, setBusy] = useState(false);
+  const [invStock, setInvStock] = useState(25);
+  const [invSold, setInvSold] = useState(0);
+  const [invThresh, setInvThresh] = useState(5);
+
+  useEffect(() => {
+    if (product) {
+      setInvStock(Number(product.stock_quantity ?? 25));
+      setInvSold(Number(product.sold_count ?? 0));
+      setInvThresh(Number(product.low_stock_threshold ?? 5));
+    }
+  }, [product]);
+
   if (!product) return null;
+
+  const handleSaveStock = async (overrideBody = null) => {
+    setBusy(true);
+    try {
+      await apiRequest(`/api/admin/products/${product.id}/stock`, {
+        method: 'PATCH',
+        body: overrideBody || {
+          stock_quantity: Math.max(0, Number(invStock) || 0),
+          sold_count: Math.max(0, Number(invSold) || 0),
+          low_stock_threshold: Math.max(0, Number(invThresh) || 0),
+        },
+      });
+      notify?.('Product inventory updated.');
+      await onReload?.();
+    } catch (err) {
+      notify?.(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleUploadGalleryImage = async (file, isPrimary = false) => {
     if (!file) return;
@@ -327,6 +359,151 @@ export function ProductDetailModal({
               ))}
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Live Inventory & Stock Management Panel */}
+      <div
+        style={{
+          padding: 14,
+          background: '#f4fbf9',
+          border: '1.5px solid rgba(14, 77, 69, 0.25)',
+          borderRadius: 8,
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            flexWrap: 'wrap',
+            marginBottom: 12,
+          }}
+        >
+          <span className="eyebrow">INVENTORY &amp; STOCK VERIFICATION</span>
+          <span
+            className="badge"
+            style={{
+              background:
+                product.stock_state === 'out_of_stock'
+                  ? '#fef3f2'
+                  : product.stock_state === 'low_stock'
+                  ? '#fffaeb'
+                  : '#ecfdf5',
+              color:
+                product.stock_state === 'out_of_stock'
+                  ? '#b42318'
+                  : product.stock_state === 'low_stock'
+                  ? '#b54708'
+                  : '#0e4d45',
+            }}
+          >
+            {product.stock_state === 'out_of_stock'
+              ? 'OUT OF STOCK'
+              : product.stock_state === 'low_stock'
+              ? 'LOW STOCK'
+              : 'IN STOCK'}
+          </span>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+            gap: 10,
+            marginBottom: 12,
+          }}
+        >
+          <div style={{ background: '#fff', padding: '10px 12px', borderRadius: 6, border: '1px solid var(--border)' }}>
+            <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', fontWeight: 700 }}>TOTAL STOCK</div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--ink)' }}>
+              {Number(product.total_stock ?? (Number(product.stock_quantity ?? 25) + Number(product.sold_count ?? 0)))}
+            </div>
+          </div>
+          <div style={{ background: '#fff', padding: '10px 12px', borderRadius: 6, border: '1px solid var(--border)' }}>
+            <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', fontWeight: 700 }}>SOLD UNITS</div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: '#0369a1' }}>
+              {Number(product.sold_count ?? 0)}
+            </div>
+          </div>
+          <div style={{ background: '#fff', padding: '10px 12px', borderRadius: 6, border: '1px solid var(--border)' }}>
+            <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', fontWeight: 700 }}>REMAINING</div>
+            <div
+              style={{
+                fontSize: 20,
+                fontWeight: 800,
+                color:
+                  Number(product.stock_quantity ?? 0) <= 0
+                    ? '#b42318'
+                    : Number(product.stock_quantity ?? 0) <= Number(product.low_stock_threshold ?? 5)
+                    ? '#b54708'
+                    : 'var(--accent)',
+              }}
+            >
+              {Number(product.stock_quantity ?? 0)}
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div className="field" style={{ marginBottom: 0, flex: '1 1 110px' }}>
+            <label>Remaining Stock</label>
+            <input
+              type="number"
+              min="0"
+              className="input"
+              style={{ minHeight: 36 }}
+              value={invStock}
+              onChange={(e) => setInvStock(e.target.value)}
+            />
+          </div>
+          <div className="field" style={{ marginBottom: 0, flex: '1 1 100px' }}>
+            <label>Sold Count</label>
+            <input
+              type="number"
+              min="0"
+              className="input"
+              style={{ minHeight: 36 }}
+              value={invSold}
+              onChange={(e) => setInvSold(e.target.value)}
+            />
+          </div>
+          <div className="field" style={{ marginBottom: 0, flex: '1 1 110px' }}>
+            <label>Low-Stock Alert</label>
+            <input
+              type="number"
+              min="0"
+              className="input"
+              style={{ minHeight: 36 }}
+              value={invThresh}
+              onChange={(e) => setInvThresh(e.target.value)}
+            />
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={busy}
+            onClick={() => handleSaveStock()}
+          >
+            <Save size={13} /> Save Stock
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10, alignItems: 'center' }}>
+          <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 600 }}>Quick Restock:</span>
+          {[5, 10, 25].map((qty) => (
+            <button
+              key={qty}
+              type="button"
+              className="btn btn-outline btn-sm"
+              style={{ padding: '4px 10px', fontSize: 11.5 }}
+              disabled={busy}
+              onClick={() => handleSaveStock({ add_stock: qty })}
+            >
+              +{qty} Units
+            </button>
+          ))}
         </div>
       </div>
 

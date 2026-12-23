@@ -166,6 +166,30 @@ router.post(
           item.prescription_id ?? null,
           JSON.stringify(item.configuration || {})
         );
+        if (item.product_id) {
+          try {
+            await tx.run(
+              `UPDATE products
+               SET stock_quantity = CASE WHEN (stock_quantity - ?) < 0 THEN 0 ELSE (stock_quantity - ?) END,
+                   sold_count = sold_count + ?,
+                   stock_status = CASE
+                     WHEN (stock_quantity - ?) <= 0 THEN 'out_of_stock'
+                     WHEN (stock_quantity - ?) <= low_stock_threshold THEN 'low_stock'
+                     ELSE 'in_stock'
+                   END,
+                   updated_at = datetime('now')
+               WHERE id = ?`,
+              item.quantity,
+              item.quantity,
+              item.quantity,
+              item.quantity,
+              item.quantity,
+              item.product_id
+            );
+          } catch {
+            // Safely tolerate if older schema hasn't run migration 005 yet
+          }
+        }
         if (req.user && item.prescription_id) {
           await tx.run(
             'UPDATE prescriptions SET user_id = COALESCE(user_id, ?) WHERE id = ?',
