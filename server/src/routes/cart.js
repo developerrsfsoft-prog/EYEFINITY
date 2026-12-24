@@ -47,7 +47,7 @@ export async function hydrateCart(db, cartId) {
   const [rawItems, settingsRows] = await Promise.all([
     db.all(
       `SELECT ci.*,
-              p.name AS product_name, p.slug AS product_slug, p.measurement_code, p.material, p.product_type,
+              p.name AS product_name, p.slug AS product_slug, p.sku AS product_sku, p.product_code, p.model_no, p.measurement_code, p.material, p.product_type,
               (SELECT image_url FROM product_images pi WHERE pi.product_id = p.id ORDER BY pi.is_primary DESC, pi.sort_order ASC LIMIT 1) AS product_image,
               pv.color_name AS variant_name, pv.color_hex AS variant_hex,
               lt.name AS lens_type_name, lt.code AS lens_type_code,

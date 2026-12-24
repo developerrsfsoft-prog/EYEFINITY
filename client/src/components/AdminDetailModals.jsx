@@ -128,16 +128,40 @@ export function ProductDetailModal({
   const [invStock, setInvStock] = useState(25);
   const [invSold, setInvSold] = useState(0);
   const [invThresh, setInvThresh] = useState(5);
+  const [refProductId, setRefProductId] = useState('');
+  const [refModelNo, setRefModelNo] = useState('');
 
   useEffect(() => {
     if (product) {
       setInvStock(Number(product.stock_quantity ?? 25));
       setInvSold(Number(product.sold_count ?? 0));
       setInvThresh(Number(product.low_stock_threshold ?? 5));
+      setRefProductId(product.product_code || '');
+      setRefModelNo(product.model_no || product.sku || '');
     }
   }, [product]);
 
   if (!product) return null;
+
+  const handleSaveRefIds = async (e) => {
+    e?.preventDefault();
+    setBusy(true);
+    try {
+      await apiRequest(`/api/admin/products/${product.id}`, {
+        method: 'PUT',
+        body: {
+          product_code: refProductId.trim(),
+          model_no: refModelNo.trim(),
+        },
+      });
+      notify?.('Product ID & Model No. saved and updated live on storefront.');
+      await onReload?.();
+    } catch (err) {
+      notify?.(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleSaveStock = async (overrideBody = null) => {
     setBusy(true);
@@ -213,7 +237,7 @@ export function ProductDetailModal({
 
   return (
     <ModalShell
-      eyebrow={`PRODUCT DETAILS • SKU ${product.sku}`}
+      eyebrow={`PRODUCT ID: ${product.product_code || product.id} • MODEL NO: ${product.model_no || product.sku}`}
       title={product.name}
       onClose={onClose}
       maxWidth={820}
@@ -300,6 +324,16 @@ export function ProductDetailModal({
             }}
           >
             <div>
+              <span style={{ color: 'var(--ink-muted)', display: 'block', fontSize: 10.5 }}>PRODUCT ID</span>
+              <strong style={{ color: 'var(--accent)', fontFamily: 'var(--font-mono)' }}>
+                {product.product_code || product.id}
+              </strong>
+            </div>
+            <div>
+              <span style={{ color: 'var(--ink-muted)', display: 'block', fontSize: 10.5 }}>MODEL NO.</span>
+              <strong style={{ fontFamily: 'var(--font-mono)' }}>{product.model_no || product.sku}</strong>
+            </div>
+            <div>
               <span style={{ color: 'var(--ink-muted)', display: 'block', fontSize: 10.5 }}>CATEGORY</span>
               <strong>{product.category_name}</strong>
             </div>
@@ -361,6 +395,49 @@ export function ProductDetailModal({
           </div>
         </div>
       </div>
+
+      {/* Quick Reference Product ID & Model No. Sync (e.g. Lenskart ID 127190 / JJ E11078) */}
+      <form
+        onSubmit={handleSaveRefIds}
+        style={{
+          padding: 14,
+          background: '#f8fafc',
+          border: '1px solid var(--border)',
+          borderRadius: 8,
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr auto',
+          gap: 10,
+          alignItems: 'end',
+        }}
+      >
+        <div>
+          <label style={{ display: 'block', fontSize: 10.5, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 4 }}>
+            PRODUCT ID (REFERENCE / LENSKART ID)
+          </label>
+          <input
+            className="input"
+            style={{ minHeight: 36, fontSize: 13 }}
+            placeholder={`Default: ${product.id} (e.g. 127190)`}
+            value={refProductId}
+            onChange={(e) => setRefProductId(e.target.value)}
+          />
+        </div>
+        <div>
+          <label style={{ display: 'block', fontSize: 10.5, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 4 }}>
+            MODEL NO.
+          </label>
+          <input
+            className="input"
+            style={{ minHeight: 36, fontSize: 13 }}
+            placeholder={`e.g. JJ E11078`}
+            value={refModelNo}
+            onChange={(e) => setRefModelNo(e.target.value)}
+          />
+        </div>
+        <button type="submit" className="btn btn-primary btn-sm" style={{ minHeight: 36 }} disabled={busy}>
+          <Save size={13} /> Save ID
+        </button>
+      </form>
 
       {/* Live Inventory & Stock Management Panel */}
       <div

@@ -25,6 +25,8 @@ async function ensureInventoryColumns(db) {
     'ALTER TABLE products ADD COLUMN stock_quantity INTEGER NOT NULL DEFAULT 25',
     'ALTER TABLE products ADD COLUMN sold_count INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE products ADD COLUMN low_stock_threshold INTEGER NOT NULL DEFAULT 5',
+    "ALTER TABLE products ADD COLUMN product_code TEXT DEFAULT ''",
+    "ALTER TABLE products ADD COLUMN model_no TEXT DEFAULT ''",
   ]) {
     try {
       await db.run(sql);
@@ -201,6 +203,8 @@ router.get(
 
 const productSchema = z.object({
   sku: z.string().min(2).max(60),
+  product_code: z.string().max(60).optional().default(''),
+  model_no: z.string().max(80).optional().default(''),
   name: z.string().min(2).max(160),
   slug: z.string().max(180).optional(),
   category_id: z.number().int().positive(),
@@ -269,13 +273,15 @@ router.post(
       const product = await withTransaction(async (tx) => {
         const info = await tx.run(
           `INSERT INTO products (
-            sku, name, slug, category_id, frame_shape_id, product_type, subtitle, description,
+            sku, product_code, model_no, name, slug, category_id, frame_shape_id, product_type, subtitle, description,
             material, price_cad, badge, lens_width_mm, bridge_width_mm, temple_length_mm,
             frame_width_mm, measurement_code, fit_category, is_featured, is_visible,
             is_placeholder, tryon_supported, tryon_style_key, tryon_color_hex,
             stock_quantity, sold_count, low_stock_threshold, stock_status
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           sanitizeText(d.sku, 60),
+          sanitizeText(d.product_code || '', 60),
+          sanitizeText(d.model_no || d.sku, 80),
           sanitizeText(d.name, 160),
           slug,
           d.category_id,
@@ -391,7 +397,7 @@ router.put(
 
     await db.run(
       `UPDATE products SET
-        sku = ?, name = ?, slug = ?, category_id = ?, frame_shape_id = ?, product_type = ?,
+        sku = ?, product_code = ?, model_no = ?, name = ?, slug = ?, category_id = ?, frame_shape_id = ?, product_type = ?,
         subtitle = ?, description = ?, material = ?, price_cad = ?, badge = ?,
         lens_width_mm = ?, bridge_width_mm = ?, temple_length_mm = ?, frame_width_mm = ?,
         measurement_code = ?, fit_category = ?, is_featured = ?, is_visible = ?,
@@ -400,6 +406,8 @@ router.put(
         updated_at = datetime('now')
        WHERE id = ?`,
       d.sku ?? existing.sku,
+      d.product_code !== undefined ? sanitizeText(d.product_code, 60) : (existing.product_code || ''),
+      d.model_no !== undefined ? sanitizeText(d.model_no, 80) : (existing.model_no || existing.sku),
       d.name ?? existing.name,
       d.slug ? slugify(d.slug) : existing.slug,
       d.category_id ?? existing.category_id,

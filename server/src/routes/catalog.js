@@ -123,10 +123,11 @@ router.get(
 
     if (search) {
       where.push(
-        '(p.name LIKE ? OR p.subtitle LIKE ? OR p.description LIKE ? OR p.material LIKE ? OR p.measurement_code LIKE ? OR fs.name LIKE ?)'
+        '(p.name LIKE ? OR p.subtitle LIKE ? OR p.description LIKE ? OR p.material LIKE ? OR p.measurement_code LIKE ? OR fs.name LIKE ? OR p.sku LIKE ? OR p.product_code LIKE ? OR p.model_no LIKE ? OR CAST(p.id AS TEXT) = ?)'
       );
-      const like = `%${String(search).trim()}%`;
-      params.push(like, like, like, like, like, like);
+      const raw = String(search).trim();
+      const like = `%${raw}%`;
+      params.push(like, like, like, like, like, like, like, like, like, raw);
     }
     if (category) {
       where.push('c.slug = ?');

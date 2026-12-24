@@ -91,6 +91,18 @@ export default function ProductCard({ product, dark = false }) {
           </h3>
         </Link>
 
+        <div
+          className="mono-spec"
+          style={{
+            fontSize: 11,
+            color: dark ? 'rgba(255,255,255,0.62)' : 'var(--ink-muted)',
+            marginTop: -2,
+          }}
+        >
+          ID: <strong style={{ color: dark ? '#5eead4' : 'var(--accent)' }}>{product.product_code || product.id}</strong>
+          {product.model_no || product.sku ? ` • ${product.model_no || product.sku}` : ''}
+        </div>
+
         <p
           style={{
             margin: 0,

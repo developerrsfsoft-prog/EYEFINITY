@@ -310,6 +310,8 @@ export default function ProductDetailPage() {
     name: product.name,
     description: product.description,
     sku: product.sku,
+    mpn: product.model_no || product.sku,
+    productID: String(product.product_code || product.id),
     brand: { '@type': 'Brand', name: 'EYEFINITY' },
     offers: {
       '@type': 'Offer',
@@ -364,8 +366,18 @@ export default function ProductDetailPage() {
               <h1 className="h-section" style={{ marginTop: 4, marginBottom: 6 }}>
                 {product.name}
               </h1>
-              <div className="mono-spec" style={{ marginBottom: 14 }}>
-                {product.subtitle} • SKU: {product.sku}
+              <div className="mono-spec" style={{ marginBottom: 14, display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center' }}>
+                <span style={{ color: 'var(--ink)', fontWeight: 700 }}>
+                  Product ID: {product.product_code || product.id}
+                </span>
+                <span>•</span>
+                <span>Model No: {product.model_no || product.sku}</span>
+                {product.subtitle ? (
+                  <>
+                    <span>•</span>
+                    <span>{product.subtitle}</span>
+                  </>
+                ) : null}
               </div>
 
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
@@ -574,11 +586,11 @@ export default function ProductDetailPage() {
                 )}
               </div>
 
-              {/* Measurements Table */}
+              {/* Product Details & Measurements Table (Lenskart-style Product ID + Model No + Frame Specs) */}
               <div className="card-box" style={{ background: 'var(--bg-ivory)', marginBottom: 18 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                   <span className="eyebrow">
-                    <Ruler size={13} /> PRECISION MEASUREMENTS
+                    <Ruler size={13} /> PRODUCT DETAILS &amp; MEASUREMENTS
                   </span>
                   <Link to="/frame-size-guide" style={{ fontSize: 11.5, textDecoration: 'underline' }}>
                     Sizing Guide
@@ -586,19 +598,31 @@ export default function ProductDetailPage() {
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10, fontSize: 13 }}>
                   <div>
-                    <span style={{ color: 'var(--ink-muted)', display: 'block', fontSize: 11 }}>STAMP CODE</span>
-                    <strong>{product.measurement_code || 'Standard'}</strong>
+                    <span style={{ color: 'var(--ink-muted)', display: 'block', fontSize: 11 }}>PRODUCT ID</span>
+                    <strong style={{ color: 'var(--accent)', fontFamily: 'var(--font-mono)' }}>
+                      {product.product_code || product.id}
+                    </strong>
                   </div>
                   <div>
-                    <span style={{ color: 'var(--ink-muted)', display: 'block', fontSize: 11 }}>FIT PROFILE</span>
+                    <span style={{ color: 'var(--ink-muted)', display: 'block', fontSize: 11 }}>MODEL NO.</span>
+                    <strong style={{ fontFamily: 'var(--font-mono)' }}>
+                      {product.model_no || product.sku}
+                    </strong>
+                  </div>
+                  <div>
+                    <span style={{ color: 'var(--ink-muted)', display: 'block', fontSize: 11 }}>FRAME SIZE</span>
                     <strong>{product.fit_category || 'Medium'}</strong>
                   </div>
                   {product.frame_width_mm && (
                     <div>
-                      <span style={{ color: 'var(--ink-muted)', display: 'block', fontSize: 11 }}>TOTAL FRAME WIDTH</span>
+                      <span style={{ color: 'var(--ink-muted)', display: 'block', fontSize: 11 }}>FRAME WIDTH</span>
                       <strong>{product.frame_width_mm} mm</strong>
                     </div>
                   )}
+                  <div>
+                    <span style={{ color: 'var(--ink-muted)', display: 'block', fontSize: 11 }}>STAMP CODE</span>
+                    <strong>{product.measurement_code || 'Standard'}</strong>
+                  </div>
                   {product.bridge_width_mm && (
                     <div>
                       <span style={{ color: 'var(--ink-muted)', display: 'block', fontSize: 11 }}>BRIDGE DISTANCE</span>

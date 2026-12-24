@@ -41,6 +41,8 @@ import {
 
 const EMPTY_PRODUCT = {
   sku: '',
+  product_code: '',
+  model_no: '',
   name: '',
   category_id: 1,
   frame_shape_id: 1,
@@ -292,7 +294,7 @@ export default function AdminDashboardPage() {
       if (prodVisFilter === 'hidden' && p.is_visible) return false;
       if (prodStockFilter !== 'all' && p.stock_state !== prodStockFilter) return false;
       if (q) {
-        const hay = `${p.name} ${p.sku} ${p.category_name} ${p.shape_name || ''} ${p.material || ''}`.toLowerCase();
+        const hay = `${p.id} ${p.product_code || ''} ${p.model_no || ''} ${p.name} ${p.sku} ${p.category_name} ${p.shape_name || ''} ${p.material || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -426,6 +428,8 @@ export default function AdminDashboardPage() {
     setEditingProd(p.id);
     setProdForm({
       sku: p.sku,
+      product_code: p.product_code || '',
+      model_no: p.model_no || p.sku || '',
       name: p.name,
       category_id: p.category_id,
       frame_shape_id: p.frame_shape_id || '',
@@ -1261,6 +1265,24 @@ export default function AdminDashboardPage() {
 
                   <div className="grid-3" style={{ gap: 12 }}>
                     <div className="field">
+                      <label>Product ID (Reference / Lenskart ID)</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. 127190"
+                        value={prodForm.product_code}
+                        onChange={(e) => setProdForm({ ...prodForm, product_code: e.target.value })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Model No.</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. JJ E11078"
+                        value={prodForm.model_no}
+                        onChange={(e) => setProdForm({ ...prodForm, model_no: e.target.value })}
+                      />
+                    </div>
+                    <div className="field">
                       <label>SKU *</label>
                       <input className="input" required value={prodForm.sku} onChange={(e) => setProdForm({ ...prodForm, sku: e.target.value })} />
                     </div>
@@ -1463,7 +1485,7 @@ export default function AdminDashboardPage() {
                   <input
                     className="input"
                     style={{ minHeight: 38, paddingLeft: 32, fontSize: 13 }}
-                    placeholder="Search products by name, SKU, shape, material..."
+                    placeholder="Search products by name, Product ID, Model No, SKU, shape..."
                     value={prodSearch}
                     onChange={(e) => setProdSearch(e.target.value)}
                   />
@@ -1546,7 +1568,7 @@ export default function AdminDashboardPage() {
                         <td>
                           <strong>{p.name}</strong>
                           <div className="mono-spec">
-                            {p.sku} • {(p.variants || []).length} colors
+                            ID: <strong style={{ color: 'var(--accent)' }}>{p.product_code || p.id}</strong> • Model: {p.model_no || p.sku} • {(p.variants || []).length} colors
                           </div>
                         </td>
                         <td>

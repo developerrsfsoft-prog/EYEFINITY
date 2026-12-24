@@ -496,6 +496,14 @@ const migrations = [
       END;
     `,
   },
+  {
+    id: '006_product_id_and_model_no',
+    sql: `
+      ALTER TABLE products ADD COLUMN product_code TEXT DEFAULT '';
+      ALTER TABLE products ADD COLUMN model_no TEXT DEFAULT '';
+      UPDATE products SET model_no = sku WHERE COALESCE(model_no, '') = '';
+    `,
+  },
 ];
 
 export async function runMigrations() {

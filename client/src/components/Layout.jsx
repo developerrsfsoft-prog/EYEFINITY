@@ -184,6 +184,12 @@ function BagDrawer() {
                         {formatCAD(item.line_total_cad)}
                       </span>
                     </div>
+                    {item.product_id && (
+                      <div className="mono-spec" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                        Product ID: {item.product_code || item.product_id}
+                        {item.model_no || item.product_sku ? ` • Model: ${item.model_no || item.product_sku}` : ''}
+                      </div>
+                    )}
                     {item.variant_name && (
                       <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
                         Finish: {item.variant_name} {item.measurement_code ? `• ${item.measurement_code}` : ''}
@@ -346,7 +352,9 @@ function QuickViewModal() {
             </div>
             <h2 className="h-card" style={{ fontSize: '1.85rem' }}>{p.name}</h2>
             <div className="mono-spec">
-              {p.measurement_code} {p.shape_name ? `• ${p.shape_name}` : ''} • {p.material}
+              ID: <strong style={{ color: 'var(--accent)' }}>{p.product_code || p.id}</strong> • Model: {p.model_no || p.sku}
+              {p.measurement_code ? ` • ${p.measurement_code}` : ''}
+              {p.shape_name ? ` • ${p.shape_name}` : ''} • {p.material}
             </div>
             <div className="price-tag" style={{ fontSize: 19 }}>{formatCAD(p.price_cad)}</div>
             <p style={{ fontSize: 13.5, color: 'var(--ink-body)', margin: 0 }}>{p.description}</p>
@@ -655,7 +663,7 @@ export default function Layout({ children }) {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   onFocus={() => setSearchFocused(true)}
-                  placeholder="Search frames, lenses, sizes..."
+                  placeholder="Search frames, Product ID, Model..."
                   aria-label="Search eyewear catalog"
                 />
               </form>
@@ -676,7 +684,7 @@ export default function Layout({ children }) {
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 13, fontWeight: 600 }}>{p.name}</div>
                         <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                          {p.shape_name || p.category_name} • {formatCAD(p.price_cad)}
+                          ID: {p.product_code || p.id} • {p.shape_name || p.category_name} • {formatCAD(p.price_cad)}
                         </div>
                       </div>
                     </Link>
