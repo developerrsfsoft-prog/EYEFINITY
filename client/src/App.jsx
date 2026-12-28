@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { AppProvider } from './context/AppContext';
 import Layout from './components/Layout';
 import HomePage from './pages/HomePage';
+import { prewarmFaceLandmarker } from './utils/faceLandmarkerPool';
 
 // Code-split route chunks for optimal performance
 const CatalogPage = lazy(() => import('./pages/CatalogPage'));
@@ -75,6 +76,12 @@ function PageFallback() {
 }
 
 export default function App() {
+  useEffect(() => {
+    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/admin')) {
+      prewarmFaceLandmarker('IMAGE');
+    }
+  }, []);
+
   return (
     <BrowserRouter>
       <AppProvider>

@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest, formatCAD } from '../api/client';
+import { compressImageFileForUpload } from '../utils/faceLandmarkerPool';
 
 function ModalShell({ title, eyebrow, onClose, maxWidth = 760, children, footer }) {
   useEffect(() => {
@@ -187,8 +188,9 @@ export function ProductDetailModal({
     if (!file) return;
     setBusy(true);
     try {
+      const optimized = await compressImageFileForUpload(file, 1000, 0.88);
       const fd = new FormData();
-      fd.append('image', file);
+      fd.append('image', optimized);
       fd.append('is_primary', isPrimary ? 'true' : 'false');
       await apiRequest(`/api/admin/products/${product.id}/images`, {
         method: 'POST',

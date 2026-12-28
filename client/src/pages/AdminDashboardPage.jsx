@@ -27,6 +27,7 @@ import {
   Users,
 } from 'lucide-react';
 import { apiRequest, formatCAD } from '../api/client';
+import { compressImageFileForUpload } from '../utils/faceLandmarkerPool';
 import { useApp } from '../context/AppContext';
 import SeoHead from '../components/SeoHead';
 import AdminAnalytics from '../components/AdminAnalytics';
@@ -327,14 +328,15 @@ export default function AdminDashboardPage() {
     if (!file) return null;
     setUploadingKey(keyLabel);
     try {
+      const optimized = await compressImageFileForUpload(file, 1000, 0.88);
       const fd = new FormData();
-      fd.append('image', file);
+      fd.append('image', optimized);
       const res = await apiRequest('/api/admin/upload-image', {
         method: 'POST',
         body: fd,
         isFormData: true,
       });
-      notify('Image uploaded to cloud storage.');
+      notify('Image uploaded.');
       return res.image_url;
     } catch (err) {
       notify(err.message);
@@ -535,10 +537,11 @@ export default function AdminDashboardPage() {
 
   const handleUploadProductRowImage = async (productId, file) => {
     if (!file) return;
-    const fd = new FormData();
-    fd.append('image', file);
-    fd.append('is_primary', 'true');
     try {
+      const optimized = await compressImageFileForUpload(file, 1000, 0.88);
+      const fd = new FormData();
+      fd.append('image', optimized);
+      fd.append('is_primary', 'true');
       await apiRequest(`/api/admin/products/${productId}/images`, {
         method: 'POST',
         body: fd,

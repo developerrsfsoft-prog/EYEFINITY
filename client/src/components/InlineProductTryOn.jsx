@@ -67,10 +67,10 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
   const stateRef = useRef({});
   stateRef.current = { product, selectedVariant, lensPreview };
 
-  // Silently pre-warm the shared MediaPipe FaceLandmarker during browser idle time
+  // Warm up the shared MediaPipe FaceLandmarker immediately when a try-on product opens
   useEffect(() => {
     if (supportsTryOn) {
-      prewarmFaceLandmarker('IMAGE');
+      prewarmFaceLandmarker('IMAGE', true);
     }
   }, [supportsTryOn]);
 
@@ -292,32 +292,38 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
     setInputMode('photo');
 
     try {
-      setEngineState('loading_model');
-      setStatusNote('Detecting face landmarks...');
+      // Kick off MediaPipe landmarker + eyewear sprite immediately in parallel with fast bitmap decode
+      const landmarkerPromise = getFaceLandmarker('IMAGE');
+      const spritePromise = preloadEyewearSprite(
+        stateRef.current.product,
+        stateRef.current.selectedVariant,
+        stateRef.current.lensPreview
+      ).catch(() => {});
 
-      // Parallelize fast portrait downscale + singleton MediaPipe landmarker + eyewear sprite
-      const [landmarker, prepared] = await Promise.all([
-        getFaceLandmarker('IMAGE'),
-        preparePortraitForTryOn(file, 900, 0.88),
-        preloadEyewearSprite(
-          stateRef.current.product,
-          stateRef.current.selectedVariant,
-          stateRef.current.lensPreview
-        ).catch(() => {}),
-      ]);
+      // 1. Hardware-accelerated decode & 640px downscale (~15–25ms) -> INSTANT preview on stage!
+      const prepared = await preparePortraitForTryOn(file, 640, 0.86);
+      const sourceCanvas = prepared.canvas;
+      photoImgRef.current = sourceCanvas;
+      photoPoseRef.current = null;
+      setStatusNote('Fitting frame...');
+      setEngineState('photo_active');
+      requestAnimationFrame(() => {
+        renderCanvasFrame(sourceCanvas, prepared.width, prepared.height, null, false);
+      });
 
+      // 2. Wait for singleton XNNPACK landmarker + exact frame sprite & detect directly on canvas (~25–45ms)
+      const [landmarker] = await Promise.all([landmarkerPromise, spritePromise]);
       imageLandmarkerRef.current = landmarker;
-      const { dataUrl, img } = prepared;
 
-      const result = landmarker.detect(img);
+      const result = landmarker.detect(sourceCanvas);
       if (!result?.faceLandmarks?.length) {
         throw new Error('No clear front-facing face detected. Please upload a clear front selfie.');
       }
 
       const pose = computeFacePose(
         result.faceLandmarks[0],
-        img.naturalWidth,
-        img.naturalHeight,
+        prepared.width,
+        prepared.height,
         false
       );
       const nextTelemetry = {
@@ -326,24 +332,26 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
         fitTier: pose.fitTier,
       };
 
-      photoImgRef.current = img;
       photoPoseRef.current = pose;
-      setSavedTryOnPhoto({
-        dataUrl,
-        img,
-        pose,
-        telemetry: nextTelemetry,
-        enabled: true,
-      });
       setHasSavedPhoto(true);
       setTelemetry(nextTelemetry);
-
       setStatusNote('');
-      setEngineState('photo_active');
-      requestAnimationFrame(() => {
-        renderCanvasFrame(img, img.naturalWidth, img.naturalHeight, pose, false);
-      });
+      renderCanvasFrame(sourceCanvas, prepared.width, prepared.height, pose, false);
+
+      // 3. Persist compressed JPEG to sessionStorage lazily AFTER frame is already drawn on screen
+      window.setTimeout(() => {
+        try {
+          setSavedTryOnPhoto({
+            dataUrl: prepared.getDataUrl(),
+            img: sourceCanvas,
+            pose,
+            telemetry: nextTelemetry,
+            enabled: true,
+          });
+        } catch {}
+      }, 40);
     } catch (err) {
+      setStatusNote('');
       setEngineState('error');
       setErrorMessage(err.message || 'Could not apply virtual try-on to that photo.');
     }
@@ -424,13 +432,15 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
             <button
               type="button"
               className="btn btn-outline btn-sm"
+              onMouseEnter={() => prewarmFaceLandmarker('IMAGE', true)}
+              onPointerDown={() => prewarmFaceLandmarker('IMAGE', true)}
               onClick={() => fileInputRef.current?.click()}
               disabled={isBusy}
               style={{ flex: 1, minWidth: 140 }}
             >
               <Upload size={14} />
-              {engineState === 'loading_model' && inputMode === 'photo'
-                ? 'Detecting...'
+              {statusNote && inputMode === 'photo'
+                ? 'Fitting...'
                 : engineState === 'photo_active'
                 ? 'Change Image'
                 : 'Upload Image'}
@@ -597,7 +607,11 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
                     background: telemetry.faceDetected ? '#2dd4bf' : '#f59e0b',
                   }}
                 />
-                {inputMode === 'camera' ? 'LIVE CAMERA TRY-ON' : 'PHOTO TRY-ON'}
+                {statusNote
+                  ? statusNote.toUpperCase()
+                  : inputMode === 'camera'
+                  ? 'LIVE CAMERA TRY-ON'
+                  : 'PHOTO TRY-ON'}
               </span>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

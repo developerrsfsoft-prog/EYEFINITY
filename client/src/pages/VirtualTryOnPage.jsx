@@ -158,9 +158,9 @@ export default function VirtualTryOnPage() {
       .catch(console.error);
   }, [searchParams]);
 
-  // Silently pre-warm the shared MediaPipe FaceLandmarker when Try-On Studio opens
+  // Warm up the shared MediaPipe FaceLandmarker immediately when Try-On Studio opens
   useEffect(() => {
-    prewarmFaceLandmarker('IMAGE');
+    prewarmFaceLandmarker('IMAGE', true);
   }, []);
 
   const stopCamera = useCallback(() => {
@@ -403,31 +403,46 @@ export default function VirtualTryOnPage() {
   };
 
   // Real MediaPipe FaceLandmarker IMAGE-mode tracking on a user-uploaded selfie or studio model!
-  const runPhotoTryOn = async (imgUrl, modelId = null) => {
+  const runPhotoTryOn = async (imgOrUrl, modelId = null) => {
     stopCamera();
     setErrorMessage('');
     setInputMode('photo');
     if (modelId) setActiveModelId(modelId);
     else setActiveModelId('custom');
     try {
-      setEngineState('loading_model');
-      setStatusNote('Running on-device MediaPipe 468-point face detection on photo...');
+      const landmarkerPromise = getFaceLandmarker('IMAGE');
+      const spriteAPromise = frameA ? preloadEyewearSprite(frameA, variantA).catch(() => {}) : Promise.resolve();
+      const spriteBPromise = frameB ? preloadEyewearSprite(frameB, variantB).catch(() => {}) : Promise.resolve();
 
-      const loadImg = () =>
-        new Promise((resolve, reject) => {
+      // Accept either a ready-decoded canvas/image element (instant!) or a URL string
+      let img;
+      if (typeof imgOrUrl === 'string') {
+        setEngineState('loading_model');
+        setStatusNote('Loading portrait...');
+        img = await new Promise((resolve, reject) => {
           const el = new Image();
           el.crossOrigin = 'anonymous';
           el.onload = () => resolve(el);
           el.onerror = () => reject(new Error('Could not load selected portrait image.'));
-          el.src = imgUrl;
+          el.src = imgOrUrl;
         });
+      } else {
+        img = imgOrUrl;
+      }
 
-      const [landmarker, img] = await Promise.all([
-        getFaceLandmarker('IMAGE'),
-        loadImg(),
-        frameA ? preloadEyewearSprite(frameA, variantA).catch(() => {}) : Promise.resolve(),
-        frameB ? preloadEyewearSprite(frameB, variantB).catch(() => {}) : Promise.resolve(),
-      ]);
+      const imgW = img.naturalWidth || img.width;
+      const imgH = img.naturalHeight || img.height;
+
+      // Show the uploaded photo IMMEDIATELY on the canvas while face landmarks snap in
+      photoImgRef.current = img;
+      photoPoseRef.current = null;
+      setStatusNote('Fitting frame...');
+      setEngineState('photo_active');
+      requestAnimationFrame(() => {
+        renderFramePair(img, imgW, imgH, null, false);
+      });
+
+      const [landmarker] = await Promise.all([landmarkerPromise, spriteAPromise, spriteBPromise]);
       imageLandmarkerRef.current = landmarker;
 
       const result = landmarker.detect(img);
@@ -437,7 +452,7 @@ export default function VirtualTryOnPage() {
         );
       }
 
-      const pose = computeFacePose(result.faceLandmarks[0], img.naturalWidth, img.naturalHeight, false);
+      const pose = computeFacePose(result.faceLandmarks[0], imgW, imgH, false);
       photoImgRef.current = img;
       photoPoseRef.current = pose;
 
@@ -450,10 +465,9 @@ export default function VirtualTryOnPage() {
       });
       setStatusNote('');
       setEngineState('photo_active');
-      requestAnimationFrame(() => {
-        renderFramePair(img, img.naturalWidth, img.naturalHeight, pose, false);
-      });
+      renderFramePair(img, imgW, imgH, pose, false);
     } catch (err) {
+      setStatusNote('');
       setEngineState('error');
       setErrorMessage(err.message || 'Photo landmark detection failed.');
     }
@@ -707,10 +721,10 @@ export default function VirtualTryOnPage() {
     e.target.value = '';
     if (!file) return;
     try {
-      const { dataUrl } = await preparePortraitForTryOn(file, 900, 0.88);
-      await runPhotoTryOn(dataUrl, phoneSessionToken ? 'phone' : 'custom');
+      const prepared = await preparePortraitForTryOn(file, 640, 0.86);
+      await runPhotoTryOn(prepared.canvas, phoneSessionToken ? 'phone' : 'custom');
       if (phoneSessionToken) {
-        await syncPhotoToPairedDesktop(dataUrl);
+        await syncPhotoToPairedDesktop(prepared.getDataUrl());
       }
     } catch (err) {
       setEngineState('error');
