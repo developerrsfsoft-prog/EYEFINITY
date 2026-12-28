@@ -455,11 +455,11 @@ export default function Layout({ children }) {
   const navigate = useNavigate();
 
   const EYEGLASSES_MENU_ITEMS = [
-    { to: '/eyeglasses', label: 'All Eyeglasses', meta: '72 frames • Complete collection' },
-    { to: '/eyeglasses?category=mens-eyeglasses', label: "Men's Eyeglasses", meta: '25 styles • Everyday & Titanium' },
-    { to: '/eyeglasses?category=womens-eyeglasses', label: "Women's Eyeglasses", meta: '25 styles • Cat-Eye, Round & Chic' },
-    { to: '/eyeglasses?category=kids-eyeglasses', label: "Kids' Eyeglasses", meta: '10 styles • Flexible TR90' },
-    { to: '/eyeglasses?category=luxury-eyeglasses', label: 'Luxury Eyeglasses', meta: '12 styles • Japanese Titanium & Atelier' },
+    { to: '/eyeglasses', label: 'All Eyeglasses', meta: '72 frames • Real Product IDs' },
+    { to: '/eyeglasses?category=mens-eyeglasses', label: "Men's Eyeglasses", meta: '34 styles • Air Classics, Comfort & Flex' },
+    { to: '/eyeglasses?category=womens-eyeglasses', label: "Women's Eyeglasses", meta: '10 styles • Air POP, Cat-Eye & Studio' },
+    { to: '/eyeglasses?category=kids-eyeglasses', label: "Kids' Eyeglasses", meta: '24 styles • Hooper E-Lock, Flex & Skool' },
+    { to: '/eyeglasses?category=luxury-eyeglasses', label: 'Special & Polarized', meta: '4 styles • Dark Knight, Studio & Polarized' },
   ];
 
   useEffect(() => {

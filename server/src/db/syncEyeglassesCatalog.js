@@ -18,7 +18,7 @@ export async function syncEyeglassesCatalog() {
      WHERE slug NOT IN ('mens-eyeglasses', 'womens-eyeglasses', 'kids-eyeglasses', 'luxury-eyeglasses')`
   );
 
-  // 2. Upsert the 4 active Eyeglasses categories: Men's, Women's, Kids', Luxury
+  // 2. Upsert the 4 active Eyeglasses categories: Men's, Women's, Kids', Special & Polarized
   for (const c of EYEGLASSES_CATEGORIES) {
     await db.run(
       `INSERT INTO categories (name, slug, description, badge_text, starting_price_cad, image_url, sort_order, is_active)
@@ -49,33 +49,50 @@ export async function syncEyeglassesCatalog() {
     (await db.all('SELECT id, slug FROM frame_shapes')).map((r) => [r.slug, r.id])
   );
 
-  // 3. Hide sunglasses & accessories from active catalog (Eyeglasses-only storefront)
+  // 3. Clean up unreferenced legacy placeholder products & hide any order-referenced legacy rows
+  const activeCodes = ALL_EYEGLASSES_PRODUCTS.map((p) => p.product_code);
+  const codePlaceholders = activeCodes.map(() => '?').join(',');
   await db.run(
     `UPDATE products
      SET is_visible = 0, is_featured = 0, updated_at = datetime('now')
-     WHERE product_type != 'eyeglasses'`
+     WHERE product_code IS NULL OR product_code = '' OR product_code NOT IN (${codePlaceholders})`,
+    ...activeCodes
+  );
+  await db.run(
+    `DELETE FROM products
+     WHERE (product_code IS NULL OR product_code = '' OR product_code NOT IN (${codePlaceholders}))
+       AND id NOT IN (SELECT product_id FROM order_items WHERE product_id IS NOT NULL)
+       AND id NOT IN (SELECT product_id FROM cart_items WHERE product_id IS NOT NULL)
+       AND id NOT IN (SELECT product_id FROM wishlist_items WHERE product_id IS NOT NULL)`,
+    ...activeCodes
   );
 
-  // 4. Upsert all 72 Eyeglasses products with 1-to-1 matched primary images, Try-On style keys & color swatches
+  // 4. Upsert all 72 real-ID products with exact product_code, model_no, primary image, Try-On style & color swatches
   for (const p of ALL_EYEGLASSES_PRODUCTS) {
-    const existing = await db.get('SELECT id FROM products WHERE slug = ?', p.slug);
+    const existing =
+      (await db.get('SELECT id FROM products WHERE product_code = ?', p.product_code)) ||
+      (await db.get('SELECT id FROM products WHERE slug = ?', p.slug));
     let pid;
 
     if (existing) {
       pid = existing.id;
       await db.run(
         `UPDATE products SET
-          sku = ?, name = ?, category_id = ?, frame_shape_id = ?, product_type = 'eyeglasses',
-          subtitle = ?, description = ?, material = ?, price_cad = ?, badge = ?,
+          sku = ?, product_code = ?, model_no = ?, name = ?, slug = ?, category_id = ?, frame_shape_id = ?,
+          product_type = ?, subtitle = ?, description = ?, material = ?, price_cad = ?, badge = ?,
           lens_width_mm = ?, bridge_width_mm = ?, temple_length_mm = ?, frame_width_mm = ?,
-          measurement_code = ?, fit_category = ?, is_featured = ?, is_visible = 1,
+          measurement_code = ?, fit_category = ?, is_featured = ?, is_visible = 1, is_placeholder = 0,
           tryon_supported = 1, tryon_style_key = ?, tryon_color_hex = ?, sort_order = ?,
           updated_at = datetime('now')
          WHERE id = ?`,
         p.sku,
+        p.product_code,
+        p.model_no,
         p.name,
+        p.slug,
         catMap[p.category],
         p.shape ? shapeMap[p.shape] : null,
+        p.product_type || 'eyeglasses',
         p.subtitle,
         p.description,
         p.material,
@@ -93,24 +110,25 @@ export async function syncEyeglassesCatalog() {
         p.sort_order,
         pid
       );
-      // Ensure product image & Try-On silhouette match 1-to-1
+
       await db.run('DELETE FROM product_images WHERE product_id = ?', pid);
       for (let i = 0; i < p.images.length; i++) {
         await db.run(
           'INSERT INTO product_images (product_id, image_url, alt_text, is_primary, sort_order) VALUES (?, ?, ?, ?, ?)',
           pid,
           p.images[i],
-          `${p.name} front studio view`,
+          `${p.name} (${p.model_no})`,
           i === 0 ? 1 : 0,
           i
         );
       }
-      // Refresh variants if empty
-      const varCount = await db.get(
-        'SELECT COUNT(*) AS c FROM product_variants WHERE product_id = ?',
+
+      // Sync variants if none exist or refresh default color swatch cleanly
+      const existingVars = await db.all(
+        'SELECT id FROM product_variants WHERE product_id = ? ORDER BY is_default DESC, id ASC',
         pid
       );
-      if (!varCount?.c) {
+      if (existingVars.length === 0) {
         for (const v of p.variants) {
           await db.run(
             'INSERT INTO product_variants (product_id, color_name, color_hex, sku_suffix, is_default) VALUES (?, ?, ?, ?, ?)',
@@ -121,20 +139,34 @@ export async function syncEyeglassesCatalog() {
             v.is_default
           );
         }
+      } else {
+        const defVar = p.variants[0];
+        if (defVar) {
+          await db.run(
+            'UPDATE product_variants SET color_name = ?, color_hex = ?, sku_suffix = ?, is_default = 1 WHERE id = ?',
+            defVar.color_name,
+            defVar.color_hex,
+            defVar.sku_suffix,
+            existingVars[0].id
+          );
+        }
       }
     } else {
       const info = await db.run(
         `INSERT INTO products (
-          sku, name, slug, category_id, frame_shape_id, product_type, subtitle, description,
+          sku, product_code, model_no, name, slug, category_id, frame_shape_id, product_type, subtitle, description,
           material, price_cad, badge, lens_width_mm, bridge_width_mm, temple_length_mm,
           frame_width_mm, measurement_code, fit_category, is_featured, is_visible, is_placeholder,
-          tryon_supported, tryon_style_key, tryon_color_hex, sort_order
-        ) VALUES (?, ?, ?, ?, ?, 'eyeglasses', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 1, ?, ?, ?)`,
+          tryon_supported, tryon_style_key, tryon_color_hex, sort_order, stock_quantity, sold_count, low_stock_threshold
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 1, ?, ?, ?, 25, 0, 5)`,
         p.sku,
+        p.product_code,
+        p.model_no,
         p.name,
         p.slug,
         catMap[p.category],
         p.shape ? shapeMap[p.shape] : null,
+        p.product_type || 'eyeglasses',
         p.subtitle,
         p.description,
         p.material,
@@ -158,7 +190,7 @@ export async function syncEyeglassesCatalog() {
           'INSERT INTO product_images (product_id, image_url, alt_text, is_primary, sort_order) VALUES (?, ?, ?, ?, ?)',
           pid,
           p.images[i],
-          `${p.name} front studio view`,
+          `${p.name} (${p.model_no})`,
           i === 0 ? 1 : 0,
           i
         );
@@ -176,14 +208,14 @@ export async function syncEyeglassesCatalog() {
     }
   }
 
-  // 5. Update Hero CMS secondary CTA to Luxury Eyeglasses (no Sunglasses link)
+  // 5. Update Hero CMS secondary CTA to Special & Polarized
   const heroRow = await db.get(
     "SELECT content_json FROM homepage_sections WHERE section_key = 'hero'"
   );
   if (heroRow?.content_json) {
     try {
       const content = JSON.parse(heroRow.content_json);
-      content.secondary_cta_label = 'EXPLORE LUXURY';
+      content.secondary_cta_label = 'EXPLORE SPECIALS';
       content.secondary_cta_url = '/eyeglasses?category=luxury-eyeglasses';
       await db.run(
         "UPDATE homepage_sections SET content_json = ?, updated_at = datetime('now') WHERE section_key = 'hero'",
@@ -200,7 +232,7 @@ export async function syncEyeglassesCatalog() {
      GROUP BY c.id
      ORDER BY c.sort_order ASC`
   );
-  console.log('[DB] Eyeglasses-Only Catalog Synced:', summary);
+  console.log('[DB] Real-ID 72-Product Catalog Synced:', summary);
   return summary;
 }
 

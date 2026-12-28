@@ -451,8 +451,10 @@ export default function VariantFrameImage({
     };
   }, [src, variant?.id, variant?.image_url, variant?.color_hex, variant?.is_default, lensPreview]);
 
+  const isUploadedRealPhoto = String(resolvedSrc || src || '').includes('/assets/products/');
+
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+    <div style={{ position: 'relative', width: '100%', height: '100%', background: '#ffffff' }}>
       <img
         src={resolvedSrc}
         alt={alt}
@@ -461,7 +463,8 @@ export default function VariantFrameImage({
         style={{
           width: '100%',
           height: '100%',
-          objectFit: 'cover',
+          objectFit: isUploadedRealPhoto ? 'contain' : 'cover',
+          padding: isUploadedRealPhoto ? 6 : 0,
           transition: 'opacity 0.2s ease, transform 0.5s ease',
           ...style,
         }}

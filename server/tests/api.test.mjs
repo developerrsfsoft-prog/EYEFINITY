@@ -79,7 +79,7 @@ try {
   assert(robots.text.includes('Sitemap:'));
   const sitemap = await req('/sitemap.xml');
   assert.equal(sitemap.status, 200);
-  assert(sitemap.text.includes('/product/the-rowan-optical'));
+  assert(sitemap.text.includes('/product/hooper-e-lock-200981'));
   console.log('   OK: Health & SEO endpoints passed.');
 
   console.log('3. Testing homepage, catalog, shape filters & search...');
@@ -95,9 +95,14 @@ try {
   assert(rect.json.products.length >= 1);
   assert(rect.json.products.every((p) => p.shape_slug === 'rectangle'));
 
-  const detail = await req('/api/catalog/products/the-rowan-optical');
+  const detail = await req('/api/catalog/products/hooper-e-lock-200981');
   assert.equal(detail.status, 200);
-  assert.equal(detail.json.product.name, 'The Rowan Optical');
+  assert.equal(detail.json.product.name, 'Hooper E-Lock');
+  assert.equal(detail.json.product.product_code, '200981');
+  assert.equal(detail.json.product.model_no, 'HP E14909S');
+  const byId = await req('/api/catalog/products?search=200981');
+  assert.equal(byId.status, 200);
+  assert(byId.json.products.some((p) => p.product_code === '200981'));
   console.log('   OK: Catalog, filters, and product details passed.');
 
   console.log('4. Testing customer registration, login, profile & address...');
