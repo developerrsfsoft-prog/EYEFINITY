@@ -67,8 +67,8 @@ export async function syncEyeglassesCatalog() {
     ...activeCodes
   );
 
-  // 4. Upsert all 72 real-ID products with exact product_code, model_no, primary image, Try-On style & color swatches
-  for (const p of ALL_EYEGLASSES_PRODUCTS) {
+  // 4. Upsert all 72 real-ID products in parallel batches of 8 for fast Turso sync
+  const upsertOne = async (p) => {
     const existing =
       (await db.get('SELECT id FROM products WHERE product_code = ?', p.product_code)) ||
       (await db.get('SELECT id FROM products WHERE slug = ?', p.slug));
@@ -123,7 +123,6 @@ export async function syncEyeglassesCatalog() {
         );
       }
 
-      // Sync variants if none exist or refresh default color swatch cleanly
       const existingVars = await db.all(
         'SELECT id FROM product_variants WHERE product_id = ? ORDER BY is_default DESC, id ASC',
         pid
@@ -206,6 +205,11 @@ export async function syncEyeglassesCatalog() {
         );
       }
     }
+  };
+
+  const BATCH_SIZE = 8;
+  for (let i = 0; i < ALL_EYEGLASSES_PRODUCTS.length; i += BATCH_SIZE) {
+    await Promise.all(ALL_EYEGLASSES_PRODUCTS.slice(i, i + BATCH_SIZE).map(upsertOne));
   }
 
   // 5. Update Hero CMS secondary CTA to Special & Polarized
