@@ -253,7 +253,7 @@ function makeItem({
     subtitle: `${color} • ${shapeLabel} • ${modelNo}`,
     description: `${name} (${modelNo} • Product ID ${idStr}) in ${color} ${shapeLabel.toLowerCase()} silhouette. Crafted in ${material.toLowerCase()} for everyday comfort${
       isSpecialSun ? ' with polarized UV400 glare protection' : ' and prescription lens compatibility'
-    }. Reference list price: ₹${priceInr.toLocaleString('en-IN')}.`,
+    }.`,
     material,
     price_cad: priceCad,
     badge:
