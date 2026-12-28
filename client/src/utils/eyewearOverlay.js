@@ -387,6 +387,70 @@ function extractSymmetricFrontCanvas(img, cacheUrl) {
     }
   }
 
+  // 5b. Column-wise browline clip: walking UP from the lens interior in each column x,
+  //     the moment we hit exterior white (bgMask === 1) above the front brow rim, erase
+  //     ANY pixels above it! This 100% eliminates stray back-temple arcs arching over eyebrows.
+  const lensInteriorY = Math.round(yRightLensTop + rightLensH * 0.48);
+  for (let x = xBridge; x <= xRightCut; x++) {
+    // Walk up from lensInteriorY until we cross the front top brow rim and hit pure exterior white (bgMask === 1)
+    let passedRim = false;
+    let firstBgAboveRim = -1;
+    // Start inside or just below the top brow bar (in case x is near the outer hinge lug)
+    let startY = lensInteriorY;
+    while (startY > fgMinY && !keepMask[startY * w + x]) startY--;
+    if (startY <= fgMinY) continue;
+
+    for (let y = startY; y >= maxAllowedTopY; y--) {
+      const idx = y * w + x;
+      const o = idx * 4;
+      const lum = (0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2]) / 255;
+      if (keepMask[idx] && lum < 0.93) {
+        passedRim = true;
+      } else if (passedRim && (bgMask[idx] || !keepMask[idx])) {
+        // Confirm at least 2 consecutive white/non-rim pixels so a tiny specular highlight inside the brow rim isn't clipped
+        const idxUp = Math.max(0, y - 1) * w + x;
+        if (bgMask[idxUp] || !keepMask[idxUp]) {
+          firstBgAboveRim = y;
+          break;
+        }
+      }
+    }
+    if (firstBgAboveRim > maxAllowedTopY) {
+      for (let y = maxAllowedTopY; y <= firstBgAboveRim; y++) {
+        keepMask[y * w + x] = 0;
+      }
+    }
+  }
+
+  // Also ensure the remaining kept pixels are a single connected component anchored to the right lens bottom
+  // (removes any tiny detached temple corner specks)
+  const cleanMask = new Uint8Array(w * h);
+  let ch = 0;
+  let ct = 0;
+  if (keepMask[startIdx]) {
+    cleanMask[startIdx] = 1;
+    queue[ct++] = startIdx;
+    while (ch < ct) {
+      const cur = queue[ch++];
+      const cx = cur % w;
+      const cy = (cur - cx) / w;
+      const nbs = [
+        [cx - 1, cy],
+        [cx + 1, cy],
+        [cx, cy - 1],
+        [cx, cy + 1],
+      ];
+      for (const [nx, ny] of nbs) {
+        if (nx < xBridge || nx > xRightCut || ny < maxAllowedTopY || ny > fgMaxY) continue;
+        const ni = ny * w + nx;
+        if (!keepMask[ni] || cleanMask[ni]) continue;
+        cleanMask[ni] = 1;
+        queue[ct++] = ni;
+      }
+    }
+    keepMask.set(cleanMask);
+  }
+
   // Compute tight vertical bounds of the extracted right half
   let rMinY = h;
   let rMaxY = 0;
@@ -724,16 +788,20 @@ function buildTransparentSprite(
         }
         data[i + 3] = Math.round(edgeAlpha * 255);
 
-        const isHingeHighlight = lum > 0.78 && sat < 0.12 && !isWire;
+        const isHingeHighlight = !isRealPhoto && lum > 0.78 && sat < 0.12 && !isWire;
 
         if (!isDefaultColor && !isHingeHighlight && edgeAlpha > 0.08) {
           const t = Math.max(0, Math.min(1, (lum - minLum) / span));
-          const shade = 0.52 + 0.84 * t;
-          const specular = t > 0.78 ? (t - 0.78) * 1.5 : 0;
+          const shade = isRealPhoto ? 0.56 + 0.62 * t : 0.52 + 0.84 * t;
+          const specular = t > 0.86 ? (t - 0.86) * (isRealPhoto ? 0.9 : 1.5) : 0;
 
           data[i] = Math.round(Math.min(1, target.r * shade + specular) * 255);
           data[i + 1] = Math.round(Math.min(1, target.g * shade + specular) * 255);
           data[i + 2] = Math.round(Math.min(1, target.b * shade + specular) * 255);
+          // Boost alpha slightly on recolored pale crystal frames so Midnight Navy / Tortoise looks rich & uniform
+          if (isRealPhoto && edgeAlpha > 0.14) {
+            data[i + 3] = Math.round(Math.min(1, Math.pow(edgeAlpha, 0.72)) * 255);
+          }
         }
       } else {
         if (lum >= 0.945 && sat < 0.05) {
