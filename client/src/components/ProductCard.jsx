@@ -159,6 +159,7 @@ export default function ProductCard({ product, dark = false }) {
                 to={`/virtual-try-on${tryonQuery}`}
                 className={dark ? 'btn btn-dark-outline btn-sm' : 'btn btn-outline btn-sm'}
                 style={{ padding: '4px 9px', minHeight: 32, fontSize: 10 }}
+                aria-label={`Try on ${product.name} virtually`}
               >
                 <Camera size={12} /> Try On
               </Link>

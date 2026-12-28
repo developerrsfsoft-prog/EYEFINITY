@@ -451,14 +451,18 @@ export default function VariantFrameImage({
     };
   }, [src, variant?.id, variant?.image_url, variant?.color_hex, variant?.is_default, lensPreview]);
 
-  const isUploadedRealPhoto = String(resolvedSrc || src || '').includes('/assets/products/');
+  const safeImgSrc = resolvedSrc || src || '/assets/tryon/front-rectangle.jpg';
+  const isUploadedRealPhoto = String(safeImgSrc).includes('/assets/products/');
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', background: '#ffffff' }}>
       <img
-        src={resolvedSrc}
+        src={safeImgSrc}
         alt={alt}
+        width={400}
+        height={300}
         loading={loading}
+        decoding="async"
         className={className}
         style={{
           width: '100%',

@@ -77,6 +77,14 @@ try {
   const robots = await req('/robots.txt');
   assert.equal(robots.status, 200);
   assert(robots.text.includes('Sitemap:'));
+  assert(robots.text.includes('Agentmap:'));
+  const llms = await req('/llms.txt');
+  assert.equal(llms.status, 200);
+  assert(llms.text.includes('# EYEFINITY'));
+  const ard = await req('/.well-known/ard.json');
+  assert.equal(ard.status, 200);
+  assert.equal(ard.json.specVersion, '1.0');
+  assert(Array.isArray(ard.json.entries) && ard.json.entries.length >= 3);
   const sitemap = await req('/sitemap.xml');
   assert.equal(sitemap.status, 200);
   assert(sitemap.text.includes('/product/hooper-e-lock-200981'));

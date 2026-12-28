@@ -140,6 +140,10 @@ export default function HomePage() {
             <img
               src={heroContent.hero_image || '/assets/images/hero-portrait.jpg'}
               alt="EYEFINITY Canadian optical atelier portrait wearing sculpted tortoiseshell eyeglasses"
+              width={1070}
+              height={896}
+              fetchPriority="high"
+              decoding="async"
             />
             <div className="hero-overlay-top">
               {heroContent.badge_top || 'AUTUMN/WINTER OPTICAL • ATELIER ARCHIVE N° 04'}

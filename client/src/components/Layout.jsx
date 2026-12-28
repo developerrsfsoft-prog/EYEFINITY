@@ -804,7 +804,7 @@ export default function Layout({ children }) {
             </div>
 
             <div>
-              <h4 className="footer-heading">EYEGLASSES</h4>
+              <h2 className="footer-heading">EYEGLASSES</h2>
               <ul className="footer-list">
                 <li><Link to="/eyeglasses">All Eyeglasses</Link></li>
                 <li><Link to="/eyeglasses?category=mens-eyeglasses">Men&apos;s Eyeglasses</Link></li>
@@ -816,7 +816,7 @@ export default function Layout({ children }) {
             </div>
 
             <div>
-              <h4 className="footer-heading">OPTICAL GUIDES</h4>
+              <h2 className="footer-heading">OPTICAL GUIDES</h2>
               <ul className="footer-list">
                 <li><Link to="/lens-guides">Complete Lens Guide</Link></li>
                 <li><Link to="/lens-guides/single-vision">Single-Vision Lenses</Link></li>
@@ -828,7 +828,7 @@ export default function Layout({ children }) {
             </div>
 
             <div>
-              <h4 className="footer-heading">ATELIER &amp; CARE</h4>
+              <h2 className="footer-heading">ATELIER &amp; CARE</h2>
               <ul className="footer-list">
                 <li><Link to="/our-story">Our Story</Link></li>
                 <li><Link to="/contact">Contact Concierge</Link></li>
@@ -840,7 +840,7 @@ export default function Layout({ children }) {
             </div>
 
             <div>
-              <h4 className="footer-heading">ATELIER DISPATCHES</h4>
+              <h2 className="footer-heading">ATELIER DISPATCHES</h2>
               <p style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 0, marginBottom: 12 }}>
                 Seasonal frame releases, optical care insights, and Canadian atelier previews.
               </p>
