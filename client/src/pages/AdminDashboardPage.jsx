@@ -909,7 +909,7 @@ export default function AdminDashboardPage() {
         body: { settings: settingsDraft },
       });
       await refreshSettings();
-      notify('All store settings saved live to Turso DB.');
+      notify('All store settings saved and published live.');
     } catch (err) {
       notify(err.message);
     }
@@ -1016,7 +1016,7 @@ export default function AdminDashboardPage() {
           {/* Sticky Action Topbar */}
           <div className="admin-topbar">
             <div>
-              <span className="eyebrow">100% DYNAMIC SITE CONTROL • TURSO CLOUD DB</span>
+              <span className="eyebrow">EYEFINITY STORE MANAGEMENT • LIVE CATALOG</span>
               <h1 className="h-card" style={{ margin: '2px 0 0', fontSize: '1.55rem' }}>
                 {activeTitle}
               </h1>

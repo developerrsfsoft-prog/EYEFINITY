@@ -175,7 +175,7 @@ export default function AdminAnalytics({ stats, analytics }) {
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <span className="eyebrow">{k.label}</span>
-              <span className="admin-live-dot" title="Live SQLite Metric" />
+              <span className="admin-live-dot" title="Live Store Metric" />
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 8 }}>
               <div>

@@ -683,10 +683,10 @@ export function OrderConfirmationPage() {
             <div className="card-box">
               <div style={{ textAlign: 'center', paddingBottom: 24, borderBottom: '1px solid var(--border)', marginBottom: 24 }}>
                 <CheckCircle2 size={48} color="var(--accent)" style={{ margin: '0 auto 12px' }} />
-                <span className="eyebrow">ORDER RECORDED</span>
+                <span className="eyebrow">ORDER CONFIRMED</span>
                 <h1 className="h-section" style={{ fontSize: '2.2rem' }}>{order.order_number}</h1>
                 <p style={{ color: 'var(--ink-body)', margin: 0 }}>
-                  Thank you, <strong>{order.customer_name}</strong>. Your optical order has been saved to SQLite.
+                  Thank you, <strong>{order.customer_name}</strong>. Your optical order has been confirmed and sent to our Canadian optical lab for verification and crafting.
                 </p>
               </div>
 
@@ -697,11 +697,10 @@ export function OrderConfirmationPage() {
                 </div>
               ) : (
                 <div className="alert alert-warn">
-                  <strong>Payment Method: Online Payment ({order.payment_provider})</strong> — Status:{' '}
-                  <code>{order.payment_status}</code>.{' '}
+                  <strong>Payment Method: Online Payment</strong> —{' '}
                   {order.payment_status === 'pending_gateway_configuration'
-                    ? 'Live card processing awaits client Stripe merchant credentials in .env — no card was charged or simulated.'
-                    : 'Online payment session recorded.'}
+                    ? 'Your order is reserved. Our concierge team will follow up shortly to complete secure card payment — no card has been charged yet.'
+                    : 'Payment confirmed.'}
                 </div>
               )}
 

@@ -341,26 +341,31 @@ function extractSymmetricFrontCanvas(img, cacheUrl) {
     return null;
   }
 
-  // Also locate top of bridge at xBridge so if a back-temple barely touches near the upper-left corner,
-  // we cap how high pixels can climb above the front brow bar.
-  let yBridgeTop = h;
-  for (let y = Math.max(fgMinY, Math.round(yBridgeBottom - fgH * 0.45)); y <= Math.round(yBridgeBottom); y++) {
-    if (fgMask[y * w + xBridge]) {
-      yBridgeTop = y;
-      break;
+  // Find the exact outer top edge of the front brow rim across the right lens
+  // by scanning UP from the lens interior until the first exterior white gap (fgMask === 0).
+  // This naturally follows cat-eye wings and double-bridges while stopping STRICTLY below the floating back temple!
+  let minBrowTop = seedY;
+  const scanStartX = Math.max(xBridge + 3, Math.round(xBridge + lensSpan * 0.12));
+  const scanEndX = Math.min(xRightRim - 2, Math.round(xRightRim - lensSpan * 0.04));
+  for (let x = scanStartX; x <= scanEndX; x += 2) {
+    // Start inside the lens body near its bottom rim and scan upward until pure exterior white
+    let colStartY = colMaxY[x];
+    if (colStartY < yBridgeBottom) continue;
+    while (colStartY > fgMinY && !fgMask[colStartY * w + x]) colStartY--;
+    let colTop = colStartY;
+    for (let y = colStartY; y >= fgMinY; y--) {
+      if (!fgMask[y * w + x]) {
+        colTop = y + 1;
+        break;
+      }
+    }
+    // Reject obvious outliers where a back-temple barely touched a single column
+    if (colTop < minBrowTop && colTop > seedY - fgH * 0.72) {
+      minBrowTop = colTop;
     }
   }
-  // Find the front brow top directly above deepRightX by scanning UP from deepRightY until pure white bgMask!
-  let yRightLensTop = seedY;
-  for (let y = seedY; y >= fgMinY; y--) {
-    if (!fgMask[y * w + seedX]) {
-      yRightLensTop = y + 1;
-      break;
-    }
-  }
-  // Allow modest cat-eye upsweep above yRightLensTop (~16% of lens height) while blocking high back-temple arcs
-  const rightLensH = Math.max(20, seedY - yRightLensTop);
-  const maxAllowedTopY = Math.max(fgMinY, Math.round(Math.min(yRightLensTop, yBridgeTop) - rightLensH * 0.24));
+  // Use a tight 4px margin above the true front brow top so floating back-temple arcs above the brow NEVER enter
+  const maxAllowedTopY = Math.max(fgMinY, minBrowTop - 4);
 
   let kh = 0;
   let kt = 0;
@@ -385,70 +390,6 @@ function extractSymmetricFrontCanvas(img, cacheUrl) {
       keepMask[ni] = 1;
       queue[kt++] = ni;
     }
-  }
-
-  // 5b. Column-wise browline clip: walking UP from the lens interior in each column x,
-  //     the moment we hit exterior white (bgMask === 1) above the front brow rim, erase
-  //     ANY pixels above it! This 100% eliminates stray back-temple arcs arching over eyebrows.
-  const lensInteriorY = Math.round(yRightLensTop + rightLensH * 0.48);
-  for (let x = xBridge; x <= xRightCut; x++) {
-    // Walk up from lensInteriorY until we cross the front top brow rim and hit pure exterior white (bgMask === 1)
-    let passedRim = false;
-    let firstBgAboveRim = -1;
-    // Start inside or just below the top brow bar (in case x is near the outer hinge lug)
-    let startY = lensInteriorY;
-    while (startY > fgMinY && !keepMask[startY * w + x]) startY--;
-    if (startY <= fgMinY) continue;
-
-    for (let y = startY; y >= maxAllowedTopY; y--) {
-      const idx = y * w + x;
-      const o = idx * 4;
-      const lum = (0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2]) / 255;
-      if (keepMask[idx] && lum < 0.93) {
-        passedRim = true;
-      } else if (passedRim && (bgMask[idx] || !keepMask[idx])) {
-        // Confirm at least 2 consecutive white/non-rim pixels so a tiny specular highlight inside the brow rim isn't clipped
-        const idxUp = Math.max(0, y - 1) * w + x;
-        if (bgMask[idxUp] || !keepMask[idxUp]) {
-          firstBgAboveRim = y;
-          break;
-        }
-      }
-    }
-    if (firstBgAboveRim > maxAllowedTopY) {
-      for (let y = maxAllowedTopY; y <= firstBgAboveRim; y++) {
-        keepMask[y * w + x] = 0;
-      }
-    }
-  }
-
-  // Also ensure the remaining kept pixels are a single connected component anchored to the right lens bottom
-  // (removes any tiny detached temple corner specks)
-  const cleanMask = new Uint8Array(w * h);
-  let ch = 0;
-  let ct = 0;
-  if (keepMask[startIdx]) {
-    cleanMask[startIdx] = 1;
-    queue[ct++] = startIdx;
-    while (ch < ct) {
-      const cur = queue[ch++];
-      const cx = cur % w;
-      const cy = (cur - cx) / w;
-      const nbs = [
-        [cx - 1, cy],
-        [cx + 1, cy],
-        [cx, cy - 1],
-        [cx, cy + 1],
-      ];
-      for (const [nx, ny] of nbs) {
-        if (nx < xBridge || nx > xRightCut || ny < maxAllowedTopY || ny > fgMaxY) continue;
-        const ni = ny * w + nx;
-        if (!keepMask[ni] || cleanMask[ni]) continue;
-        cleanMask[ni] = 1;
-        queue[ct++] = ni;
-      }
-    }
-    keepMask.set(cleanMask);
   }
 
   // Compute tight vertical bounds of the extracted right half
