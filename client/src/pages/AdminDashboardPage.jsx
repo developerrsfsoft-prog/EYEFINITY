@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Download,
   Edit3,
@@ -8,6 +9,7 @@ import {
   FileText,
   FolderKanban,
   Glasses,
+  Home,
   Image as ImageIcon,
   Layers,
   LayoutDashboard,
@@ -100,7 +102,13 @@ const SECTION_IMAGE_FIELD = {
 
 export default function AdminDashboardPage() {
   const { user, authLoading, login, logout, refreshSettings, notify } = useApp();
+  const navigate = useNavigate();
   const [tab, setTab] = useState('dashboard');
+
+  const handleAdminLogout = async () => {
+    await logout();
+    navigate('/');
+  };
 
   // Admin Login Form
   const [loginEmail, setLoginEmail] = useState('');
@@ -1012,6 +1020,22 @@ export default function AdminDashboardPage() {
               </div>
             ))}
           </div>
+
+          {/* Pinned Sidebar Footer: Back to Home + Logout */}
+          <div className="admin-sidebar-footer">
+            <Link to="/" className="admin-sidebar-home-btn">
+              <Home size={15} />
+              <span>Back to Home</span>
+            </Link>
+            <button
+              type="button"
+              className="admin-sidebar-logout-btn"
+              onClick={handleAdminLogout}
+            >
+              <LogOut size={15} />
+              <span>Logout</span>
+            </button>
+          </div>
         </aside>
 
         {/* MAIN ADMIN WORKSPACE */}
@@ -1028,14 +1052,19 @@ export default function AdminDashboardPage() {
               <button type="button" className="btn btn-accent btn-sm" onClick={openCreateProduct}>
                 <Plus size={14} /> Add Product
               </button>
-              <a href="/" target="_blank" rel="noreferrer" className="btn btn-outline btn-sm">
-                <ExternalLink size={13} /> Storefront
-              </a>
+              <Link to="/" className="btn btn-outline btn-sm">
+                <Home size={13} /> Back to Home
+              </Link>
               <button type="button" className="btn btn-outline btn-sm" onClick={loadAllAdmin}>
                 <RefreshCw size={13} /> Refresh
               </button>
-              <button type="button" className="btn btn-outline btn-sm" onClick={logout}>
-                <LogOut size={13} /> Sign Out
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                style={{ color: '#b42318', borderColor: '#fecdca' }}
+                onClick={handleAdminLogout}
+              >
+                <LogOut size={13} /> Logout
               </button>
             </div>
           </div>
