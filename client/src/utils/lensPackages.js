@@ -1,5 +1,5 @@
 /**
- * Curated Lenskart-style Eyeglass Lens Packages mapped directly to Turso DB
+ * Curated Eyeglass Lens Packages mapped directly to store catalog
  * `lens_types` and `lens_coatings` records, including refractive index,
  * supported power/diopter points, warranty, and live optical preview shaders
  * for both studio product images and MediaPipe Virtual Try-On.

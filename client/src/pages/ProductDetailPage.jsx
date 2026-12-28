@@ -586,7 +586,7 @@ export default function ProductDetailPage() {
                 )}
               </div>
 
-              {/* Product Details & Measurements Table (Lenskart-style Product ID + Model No + Frame Specs) */}
+              {/* Product Details & Measurements Table (Product ID + Model No + Frame Specs) */}
               <div className="card-box" style={{ background: 'var(--bg-ivory)', marginBottom: 18 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                   <span className="eyebrow">
@@ -658,7 +658,7 @@ export default function ProductDetailPage() {
         </div>
       </section>
 
-      {/* Exact 3-Step Lenskart-Style Slide-Over Drawer: 1. Power Type -> 2. Lenses -> 3. Add Power */}
+      {/* 3-Step Lens & Eye Power Slide-Over Drawer: 1. Power Type -> 2. Lenses -> 3. Add Power */}
       <LensSelectorDrawer
         open={lensDrawerOpen}
         onClose={() => setLensDrawerOpen(false)}

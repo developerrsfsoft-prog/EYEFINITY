@@ -1265,7 +1265,7 @@ export default function AdminDashboardPage() {
 
                   <div className="grid-3" style={{ gap: 12 }}>
                     <div className="field">
-                      <label>Product ID (Reference / Lenskart ID)</label>
+                      <label>Product ID (Catalog Code)</label>
                       <input
                         className="input"
                         placeholder="e.g. 127190"

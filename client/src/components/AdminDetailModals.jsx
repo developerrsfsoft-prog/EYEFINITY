@@ -396,7 +396,7 @@ export function ProductDetailModal({
         </div>
       </div>
 
-      {/* Quick Reference Product ID & Model No. Sync (e.g. Lenskart ID 127190 / JJ E11078) */}
+      {/* Quick Product ID & Model No. Editor */}
       <form
         onSubmit={handleSaveRefIds}
         style={{
@@ -412,7 +412,7 @@ export function ProductDetailModal({
       >
         <div>
           <label style={{ display: 'block', fontSize: 10.5, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 4 }}>
-            PRODUCT ID (REFERENCE / LENSKART ID)
+            PRODUCT ID (CATALOG CODE)
           </label>
           <input
             className="input"
