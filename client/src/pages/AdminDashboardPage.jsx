@@ -21,6 +21,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  Send,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -193,6 +194,26 @@ export default function AdminDashboardPage() {
   const [newSubscriberEmail, setNewSubscriberEmail] = useState('');
   const [newSettingForm, setNewSettingForm] = useState({ open: false, key: '', value: '' });
 
+  // Live SMTP Configuration & Test State
+  const [smtpForm, setSmtpForm] = useState({
+    enabled: false,
+    host: '',
+    port: 587,
+    secure: false,
+    user: '',
+    pass: '',
+    has_password: false,
+    from_name: 'EYEFINITY Optical Atelier',
+    from_email: '',
+    admin_notify_email: '',
+    configured: false,
+  });
+  const [showSmtpPass, setShowSmtpPass] = useState(false);
+  const [smtpSaving, setSmtpSaving] = useState(false);
+  const [smtpTestEmail, setSmtpTestEmail] = useState('');
+  const [smtpTesting, setSmtpTesting] = useState(false);
+  const [smtpTestResult, setSmtpTestResult] = useState(null);
+
   const isAdmin = user && (user.role === 'admin' || user.role === 'super_admin');
 
   const loadAllAdmin = useCallback(async () => {
@@ -210,6 +231,7 @@ export default function AdminDashboardPage() {
         cuRes,
         cmsRes,
         setRes,
+        smtpRes,
         msgRes,
         subRes,
       ] = await Promise.all([
@@ -224,6 +246,7 @@ export default function AdminDashboardPage() {
         apiRequest('/api/admin/customers'),
         apiRequest('/api/admin/homepage-sections'),
         apiRequest('/api/admin/settings'),
+        apiRequest('/api/admin/smtp').catch(() => ({ smtp: null })),
         apiRequest('/api/admin/contact-messages'),
         apiRequest('/api/admin/newsletter-subscribers'),
       ]);
@@ -239,6 +262,13 @@ export default function AdminDashboardPage() {
       setCustomers(cuRes.customers || []);
       setSections(cmsRes.sections || []);
       setSettingsList(setRes.settings || []);
+      if (smtpRes?.smtp) {
+        setSmtpForm((prev) => ({
+          ...prev,
+          ...smtpRes.smtp,
+          pass: '',
+        }));
+      }
       setContactMessages(msgRes.messages || []);
       setSubscribers(subRes.subscribers || []);
       const draft = {};
@@ -944,6 +974,80 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const applySmtpPreset = (preset) => {
+    const presets = {
+      gmail: { host: 'smtp.gmail.com', port: 587, secure: false },
+      hostinger: { host: 'smtp.hostinger.com', port: 465, secure: true },
+      outlook: { host: 'smtp.office365.com', port: 587, secure: false },
+      zoho: { host: 'smtp.zoho.com', port: 465, secure: true },
+      custom: { host: '', port: 587, secure: false },
+    };
+    const cfg = presets[preset] || presets.custom;
+    setSmtpForm((prev) => ({ ...prev, ...cfg }));
+    setSmtpTestResult(null);
+  };
+
+  const handleSaveSmtp = async (e) => {
+    e.preventDefault();
+    setSmtpSaving(true);
+    setSmtpTestResult(null);
+    try {
+      const res = await apiRequest('/api/admin/smtp', {
+        method: 'PUT',
+        body: {
+          enabled: Boolean(smtpForm.enabled),
+          host: smtpForm.host,
+          port: Number(smtpForm.port) || 587,
+          secure: Boolean(smtpForm.secure),
+          user: smtpForm.user,
+          ...(smtpForm.pass ? { pass: smtpForm.pass } : {}),
+          from_name: smtpForm.from_name,
+          from_email: smtpForm.from_email,
+          admin_notify_email: smtpForm.admin_notify_email,
+        },
+      });
+      if (res?.smtp) {
+        setSmtpForm((prev) => ({ ...prev, ...res.smtp, pass: '' }));
+      }
+      notify('SMTP email configuration saved live!');
+    } catch (err) {
+      notify(err.message);
+    } finally {
+      setSmtpSaving(false);
+    }
+  };
+
+  const handleSendSmtpTest = async (e) => {
+    e.preventDefault();
+    if (!smtpTestEmail.trim()) return;
+    setSmtpTesting(true);
+    setSmtpTestResult(null);
+    try {
+      const res = await apiRequest('/api/admin/smtp/test', {
+        method: 'POST',
+        body: {
+          test_email: smtpTestEmail.trim(),
+          smtp: {
+            host: smtpForm.host,
+            port: Number(smtpForm.port) || 587,
+            secure: Boolean(smtpForm.secure),
+            user: smtpForm.user,
+            ...(smtpForm.pass ? { pass: smtpForm.pass } : {}),
+            from_name: smtpForm.from_name,
+            from_email: smtpForm.from_email,
+          },
+        },
+      });
+      setSmtpTestResult({ ok: true, message: res.message || 'Test email sent!' });
+      notify(res.message || 'SMTP test email sent!');
+    } catch (err) {
+      setSmtpTestResult({ ok: false, message: err.message });
+      notify(err.message);
+    } finally {
+      setSmtpTesting(false);
+    }
+  };
+
   const navGroups = [
     {
       title: 'Operations',
@@ -968,6 +1072,7 @@ export default function AdminDashboardPage() {
       items: [
         { key: 'cms', label: 'Homepage CMS', count: sections.length, icon: LayoutTemplate },
         { key: 'inbox', label: 'Inbox & Subscribers', count: contactMessages.length, icon: Mail },
+        { key: 'smtp', label: 'Email & SMTP', count: smtpForm.enabled && smtpForm.configured ? 'ON' : 'OFF', icon: Send },
         { key: 'settings', label: 'Store Settings', icon: Settings },
       ],
     },
@@ -2554,6 +2659,266 @@ export default function AdminDashboardPage() {
                     </table>
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* ================= 10B. LIVE EMAIL & SMTP CONFIGURATION ================= */}
+          {tab === 'smtp' && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.45fr) minmax(0, 1fr)', gap: 22, alignItems: 'start' }} className="grid-2">
+              <form onSubmit={handleSaveSmtp} className="card-box">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+                  <div>
+                    <span className="eyebrow">AUTOMATED TRANSACTIONAL EMAILS</span>
+                    <h2 className="h-card" style={{ margin: '2px 0 0' }}>
+                      SMTP Server Configuration
+                    </h2>
+                  </div>
+                  <span
+                    className="badge"
+                    style={{
+                      background: smtpForm.enabled && smtpForm.configured ? '#ecfdf5' : '#fffaeb',
+                      color: smtpForm.enabled && smtpForm.configured ? '#0e4d45' : '#b54708',
+                    }}
+                  >
+                    {smtpForm.enabled && smtpForm.configured ? 'SMTP LIVE & ACTIVE' : smtpForm.configured ? 'CONFIGURED (PAUSED)' : 'NOT CONFIGURED'}
+                  </span>
+                </div>
+
+                {/* 1-Click Provider Presets */}
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-muted)', marginBottom: 7 }}>
+                    Quick Provider Setup
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {[
+                      ['gmail', 'Gmail (587)'],
+                      ['hostinger', 'Hostinger (465)'],
+                      ['outlook', 'Outlook / M365 (587)'],
+                      ['zoho', 'Zoho Mail (465)'],
+                      ['custom', 'Custom SMTP'],
+                    ].map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        style={{ padding: '5px 10px', fontSize: 11.5 }}
+                        onClick={() => applySmtpPreset(key)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Enable Live SMTP Switch */}
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: '12px 14px',
+                    borderRadius: 8,
+                    background: smtpForm.enabled ? '#f0fdf9' : 'var(--bg-ivory)',
+                    border: smtpForm.enabled ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                    marginBottom: 16,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(smtpForm.enabled)}
+                    onChange={(e) => setSmtpForm((prev) => ({ ...prev, enabled: e.target.checked }))}
+                    style={{ width: 17, height: 17, accentColor: 'var(--accent)' }}
+                  />
+                  <div>
+                    <strong style={{ fontSize: 13.5, display: 'block' }}>
+                      Enable Live SMTP Email Delivery
+                    </strong>
+                    <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                      Automatically sends order receipts, contact replies, inquiry alerts &amp; password resets.
+                    </span>
+                  </div>
+                </label>
+
+                <div className="grid-2" style={{ gap: 12 }}>
+                  <div className="field" style={{ marginBottom: 4 }}>
+                    <label htmlFor="smtp-host">SMTP Host *</label>
+                    <input
+                      id="smtp-host"
+                      className="input"
+                      placeholder="smtp.gmail.com"
+                      value={smtpForm.host}
+                      onChange={(e) => setSmtpForm((prev) => ({ ...prev, host: e.target.value }))}
+                    />
+                  </div>
+                  <div className="field" style={{ marginBottom: 4 }}>
+                    <label htmlFor="smtp-port">SMTP Port *</label>
+                    <input
+                      id="smtp-port"
+                      type="number"
+                      className="input"
+                      placeholder="587"
+                      value={smtpForm.port}
+                      onChange={(e) => {
+                        const portVal = Number(e.target.value) || 587;
+                        setSmtpForm((prev) => ({
+                          ...prev,
+                          port: e.target.value,
+                          secure: portVal === 465,
+                        }));
+                      }}
+                    />
+                  </div>
+                  <div className="field" style={{ marginBottom: 4 }}>
+                    <label htmlFor="smtp-secure">Encryption / Security</label>
+                    <select
+                      id="smtp-secure"
+                      className="select"
+                      value={smtpForm.secure ? 'ssl' : 'tls'}
+                      onChange={(e) =>
+                        setSmtpForm((prev) => ({
+                          ...prev,
+                          secure: e.target.value === 'ssl',
+                          port: e.target.value === 'ssl' ? 465 : 587,
+                        }))
+                      }
+                    >
+                      <option value="tls">STARTTLS (Port 587 — Recommended)</option>
+                      <option value="ssl">SSL / TLS (Port 465)</option>
+                    </select>
+                  </div>
+                  <div className="field" style={{ marginBottom: 4 }}>
+                    <label htmlFor="smtp-user">SMTP Username / Email *</label>
+                    <input
+                      id="smtp-user"
+                      className="input"
+                      placeholder="orders@eyefinity.ca"
+                      value={smtpForm.user}
+                      onChange={(e) => setSmtpForm((prev) => ({ ...prev, user: e.target.value }))}
+                    />
+                  </div>
+                  <div className="field" style={{ marginBottom: 4, gridColumn: '1 / -1' }}>
+                    <label htmlFor="smtp-pass">
+                      SMTP Password / App Password *{' '}
+                      {smtpForm.has_password && (
+                        <span style={{ color: 'var(--accent)', fontWeight: 600 }}>
+                          (Saved securely — leave blank to keep existing)
+                        </span>
+                      )}
+                    </label>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        id="smtp-pass"
+                        type={showSmtpPass ? 'text' : 'password'}
+                        className="input"
+                        style={{ flex: 1 }}
+                        placeholder={smtpForm.has_password ? '•••••••••••• (saved)' : 'Enter SMTP password or Gmail 16-char App Password'}
+                        value={smtpForm.pass}
+                        onChange={(e) => setSmtpForm((prev) => ({ ...prev, pass: e.target.value }))}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => setShowSmtpPass((v) => !v)}
+                        title={showSmtpPass ? 'Hide password' : 'Show password'}
+                      >
+                        {showSmtpPass ? <EyeOff size={14} /> : <Eye size={14} />}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="field" style={{ marginBottom: 4 }}>
+                    <label htmlFor="smtp-from-name">Sender Display Name</label>
+                    <input
+                      id="smtp-from-name"
+                      className="input"
+                      placeholder="EYEFINITY Optical Atelier"
+                      value={smtpForm.from_name}
+                      onChange={(e) => setSmtpForm((prev) => ({ ...prev, from_name: e.target.value }))}
+                    />
+                  </div>
+                  <div className="field" style={{ marginBottom: 4 }}>
+                    <label htmlFor="smtp-from-email">Sender Email (From)</label>
+                    <input
+                      id="smtp-from-email"
+                      type="email"
+                      className="input"
+                      placeholder="orders@eyefinity.ca"
+                      value={smtpForm.from_email}
+                      onChange={(e) => setSmtpForm((prev) => ({ ...prev, from_email: e.target.value }))}
+                    />
+                  </div>
+                  <div className="field" style={{ marginBottom: 4, gridColumn: '1 / -1' }}>
+                    <label htmlFor="smtp-admin-alert">Admin Alert Email (Receives New Orders &amp; Contact Inquiries)</label>
+                    <input
+                      id="smtp-admin-alert"
+                      type="email"
+                      className="input"
+                      placeholder="owner@eyefinity.ca"
+                      value={smtpForm.admin_notify_email}
+                      onChange={(e) =>
+                        setSmtpForm((prev) => ({ ...prev, admin_notify_email: e.target.value }))
+                      }
+                    />
+                  </div>
+                </div>
+
+                <button type="submit" className="btn btn-primary" style={{ marginTop: 14 }} disabled={smtpSaving}>
+                  <Save size={15} /> {smtpSaving ? 'Saving SMTP...' : 'Save SMTP Configuration'}
+                </button>
+              </form>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+                {/* Live SMTP Test Card */}
+                <form onSubmit={handleSendSmtpTest} className="card-box">
+                  <span className="eyebrow">LIVE CONNECTION CHECK</span>
+                  <h3 className="h-card" style={{ margin: '2px 0 8px' }}>
+                    Send Test Email
+                  </h3>
+                  <p style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 0 }}>
+                    Enter any email address to verify your SMTP credentials and deliver a real test message immediately.
+                  </p>
+                  <div className="field">
+                    <label htmlFor="smtp-test-to">Recipient Email *</label>
+                    <input
+                      id="smtp-test-to"
+                      type="email"
+                      required
+                      className="input"
+                      placeholder="your-email@example.com"
+                      value={smtpTestEmail}
+                      onChange={(e) => setSmtpTestEmail(e.target.value)}
+                    />
+                  </div>
+                  <button type="submit" className="btn btn-accent btn-full" disabled={smtpTesting}>
+                    <Send size={14} /> {smtpTesting ? 'Verifying & Sending...' : 'Verify & Send Test Email'}
+                  </button>
+                  {smtpTestResult && (
+                    <div
+                      className={smtpTestResult.ok ? 'alert alert-info' : 'alert alert-error'}
+                      style={{ marginTop: 12, marginBottom: 0, fontSize: 12.5 }}
+                    >
+                      {smtpTestResult.message}
+                    </div>
+                  )}
+                </form>
+
+                {/* Active Email Triggers Overview */}
+                <div className="card-box" style={{ background: 'var(--bg-ivory)' }}>
+                  <span className="eyebrow">AUTOMATICALLY CONNECTED FLOWS</span>
+                  <h3 className="h-card" style={{ margin: '2px 0 10px', fontSize: '1.15rem' }}>
+                    What Works Once Enabled
+                  </h3>
+                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: 'var(--ink-body)', display: 'flex', flexDirection: 'column', gap: 7 }}>
+                    <li><strong>Order Confirmation Receipts</strong> sent automatically to every customer after checkout (+ copy to Admin Alert Email).</li>
+                    <li><strong>Contact Inquiry Replies</strong> emailed directly to the customer whenever you reply inside <em>Inbox &amp; Subscribers</em>.</li>
+                    <li><strong>New Inquiry Alerts</strong> emailed to Admin whenever someone submits the <code>/contact</code> form.</li>
+                    <li><strong>Password Reset Emails</strong> delivered automatically from <code>/forgot-password</code>.</li>
+                  </ul>
+                  <div style={{ marginTop: 12, fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                    <strong>Tip for Gmail:</strong> Enable 2-Step Verification in Google Account &rarr; create a 16-character <strong>App Password</strong> and paste it above.
+                  </div>
+                </div>
               </div>
             </div>
           )}

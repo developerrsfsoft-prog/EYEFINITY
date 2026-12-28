@@ -497,6 +497,48 @@ try {
   });
   assert.equal(msgUpd.status, 200);
 
+  // Verify Admin SMTP config persistence, password masking, and zero public leak
+  const prevSmtp = await req('/api/admin/smtp', { token: adminToken });
+  assert.equal(prevSmtp.status, 200);
+  const smtpSave = await req('/api/admin/smtp', {
+    method: 'PUT',
+    token: adminToken,
+    body: {
+      enabled: false,
+      host: 'smtp.example.test',
+      port: 587,
+      secure: false,
+      user: 'qa-smtp@eyefinity.ca',
+      pass: 'SecretTestPass123!',
+      from_name: 'EYEFINITY QA',
+      from_email: 'qa-smtp@eyefinity.ca',
+      admin_notify_email: 'owner@eyefinity.ca',
+    },
+  });
+  assert.equal(smtpSave.status, 200);
+  assert.equal(smtpSave.json.smtp.host, 'smtp.example.test');
+  assert.equal(smtpSave.json.smtp.has_password, true);
+  assert.equal(smtpSave.json.smtp.pass, undefined);
+  const pubSettings = await req('/api/public/settings');
+  assert.equal(pubSettings.status, 200);
+  assert(!Object.keys(pubSettings.json.settings || {}).some((k) => k.startsWith('smtp_')));
+  // Restore clean SMTP state
+  await req('/api/admin/smtp', {
+    method: 'PUT',
+    token: adminToken,
+    body: {
+      enabled: prevSmtp.json.smtp.enabled,
+      host: prevSmtp.json.smtp.host,
+      port: prevSmtp.json.smtp.port,
+      secure: prevSmtp.json.smtp.secure,
+      user: prevSmtp.json.smtp.user,
+      clear_password: !prevSmtp.json.smtp.has_password,
+      from_name: prevSmtp.json.smtp.from_name,
+      from_email: prevSmtp.json.smtp.from_email,
+      admin_notify_email: prevSmtp.json.smtp.admin_notify_email,
+    },
+  });
+
   const deletedProd = await req(`/api/admin/products/${createdId}`, {
     method: 'DELETE',
     token: adminToken,

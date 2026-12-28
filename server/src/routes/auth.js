@@ -14,6 +14,7 @@ import {
   setAuthCookie,
 } from '../middleware/auth.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { sendPasswordResetEmail } from '../utils/mailer.js';
 
 const router = express.Router();
 
@@ -225,6 +226,8 @@ router.post(
         token,
         expiresAt
       );
+      const originUrl = req.get('origin') || `${req.protocol}://${req.get('host')}`;
+      await sendPasswordResetEmail(db, user.email, token, originUrl).catch(() => {});
       if (process.env.NODE_ENV !== 'production') {
         devResetToken = token;
       }

@@ -10,6 +10,12 @@ import { hydrateProducts } from './catalog.js';
 import { hydrateOrderById } from './orders.js';
 import { sanitizeText, slugify } from '../utils/security.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import {
+  getSafeSmtpConfig,
+  saveSmtpConfig,
+  sendContactReplyEmail,
+  sendTestSmtpEmail,
+} from '../utils/mailer.js';
 
 const router = express.Router();
 router.use((_req, res, next) => {
@@ -1414,13 +1420,56 @@ router.delete(
   })
 );
 
-// 9. Store Settings
+// 9. Store Settings & Live SMTP Email Configuration
+router.get(
+  '/smtp',
+  asyncHandler(async (_req, res) => {
+    const db = getDb();
+    res.json({ smtp: await getSafeSmtpConfig(db) });
+  })
+);
+
+router.put(
+  '/smtp',
+  asyncHandler(async (req, res) => {
+    const db = getDb();
+    const smtp = await saveSmtpConfig(db, req.body || {});
+    res.json({ saved: true, smtp });
+  })
+);
+
+router.post(
+  '/smtp/test',
+  asyncHandler(async (req, res) => {
+    const toEmail = String(req.body?.test_email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
+      return res
+        .status(400)
+        .json({ error: 'Please enter a valid recipient email address for the test.' });
+    }
+    const db = getDb();
+    try {
+      const result = await sendTestSmtpEmail(db, toEmail, req.body?.smtp || null);
+      res.json({
+        ok: true,
+        message: `Test email sent successfully to ${toEmail}!`,
+        messageId: result.messageId,
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: `SMTP Error: ${err.message || 'Could not connect to SMTP server.'}`,
+      });
+    }
+  })
+);
+
 router.get(
   '/settings',
   asyncHandler(async (_req, res) => {
     const db = getDb();
     const settings = await db.all(
-      'SELECT * FROM website_settings ORDER BY category ASC, setting_key ASC'
+      "SELECT * FROM website_settings WHERE setting_key NOT LIKE 'smtp_%' ORDER BY category ASC, setting_key ASC"
     );
     res.json({ settings });
   })
@@ -1436,6 +1485,7 @@ router.put(
     const db = getDb();
     await withTransaction(async (tx) => {
       for (const [key, val] of Object.entries(updates)) {
+        if (key.startsWith('smtp_')) continue;
         const cleanVal =
           key === 'whatsapp_number'
             ? String(val || '').replace(/\D/g, '').slice(0, 20)
@@ -1450,7 +1500,7 @@ router.put(
       }
     });
     const settings = await db.all(
-      'SELECT * FROM website_settings ORDER BY category ASC, setting_key ASC'
+      "SELECT * FROM website_settings WHERE setting_key NOT LIKE 'smtp_%' ORDER BY category ASC, setting_key ASC"
     );
     res.json({ settings });
   })
@@ -1519,7 +1569,11 @@ router.patch(
       id
     );
     const message = await db.get('SELECT * FROM contact_messages WHERE id = ?', id);
-    res.json({ updated: true, message });
+    let emailStatus = { sent: false, skipped: true };
+    if (hasNewReply) {
+      emailStatus = await sendContactReplyEmail(db, message);
+    }
+    res.json({ updated: true, message, email_sent: Boolean(emailStatus?.sent) });
   })
 );
 

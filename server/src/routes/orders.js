@@ -6,6 +6,7 @@ import { createStripeCheckoutSession, getPaymentCapabilities } from './payments.
 import { requireAuth } from '../middleware/auth.js';
 import { generateOrderNumber, sanitizeText } from '../utils/security.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { sendOrderConfirmationEmails } from '../utils/mailer.js';
 
 const router = express.Router();
 
@@ -239,6 +240,9 @@ router.post(
         });
       }
     }
+
+    // Fire automated order confirmation & admin alert emails when SMTP is enabled (non-blocking)
+    sendOrderConfirmationEmails(db, createdOrder).catch(() => {});
 
     res.status(201).json({
       order: createdOrder,

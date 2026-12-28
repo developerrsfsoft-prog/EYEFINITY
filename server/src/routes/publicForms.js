@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getDb } from '../db/database.js';
 import { sanitizeText } from '../utils/security.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { sendContactAdminAlert } from '../utils/mailer.js';
 
 const router = express.Router();
 
@@ -11,7 +12,7 @@ router.get(
   asyncHandler(async (_req, res) => {
     const db = getDb();
     const rows = await db.all(
-      'SELECT setting_key, setting_value, value_type FROM website_settings WHERE is_public = 1'
+      "SELECT setting_key, setting_value, value_type FROM website_settings WHERE is_public = 1 AND setting_key NOT LIKE 'smtp_%'"
     );
     const settings = {};
     for (const r of rows) {
@@ -88,6 +89,14 @@ router.post(
       sanitizeText(d.subject, 160),
       sanitizeText(d.message, 2000)
     );
+    sendContactAdminAlert(db, {
+      full_name: sanitizeText(d.full_name, 120),
+      email: d.email.toLowerCase(),
+      phone: sanitizeText(d.phone, 40),
+      subject: sanitizeText(d.subject, 160),
+      message: sanitizeText(d.message, 2000),
+    }).catch(() => {});
+
     res.status(201).json({
       id: Number(info.lastInsertRowid),
       message: 'Thank you for contacting EYEFINITY. Our Canadian optical team will respond shortly.',
