@@ -13,6 +13,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
+  X,
 } from 'lucide-react';
 import { apiRequest, formatCAD, getCachedApiResponse } from '../api/client';
 import { useApp } from '../context/AppContext';
@@ -66,6 +67,7 @@ export default function ProductDetailPage() {
   const [savedRx, setSavedRx] = useState(null);
   const [photochromicDark, setPhotochromicDark] = useState(true);
   const [lensDrawerOpen, setLensDrawerOpen] = useState(false);
+  const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
   const [addingBusy, setAddingBusy] = useState(false);
   const [loading, setLoading] = useState(!initialProduct);
   const [error, setError] = useState('');
@@ -484,8 +486,38 @@ export default function ProductDetailPage() {
                     )}
 
                     <div>
-                      <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.09em', textTransform: 'uppercase', marginBottom: 8 }}>
-                        Frame Size: <span style={{ color: 'var(--accent)' }}>{selectedSize}</span>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          marginBottom: 8,
+                        }}
+                      >
+                        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.09em', textTransform: 'uppercase' }}>
+                          Frame Size: <span style={{ color: 'var(--accent)' }}>{selectedSize}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSizeGuideOpen(true)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            background: '#ffffff',
+                            border: '1px solid var(--border-strong)',
+                            borderRadius: 999,
+                            padding: '2px 9px',
+                            fontSize: 11,
+                            fontWeight: 600,
+                            color: 'var(--ink)',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <Ruler size={11} color="var(--accent)" />
+                          Size Guide
+                        </button>
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         {visibleSizeSpecs.map((spec) => {
@@ -699,165 +731,234 @@ export default function ProductDetailPage() {
                     )}
                   </div>
 
-                  {/* Editorial Frame Size Chart (Synced Live with Top Size Selector + Reference Screenshot Design) */}
-                  <div
-                    style={{
-                      marginBottom: 16,
-                      background: '#0d0f12',
-                      color: '#ffffff',
-                      borderRadius: 10,
-                      padding: '13px 16px',
-                      border: '1px solid #22262d',
-                    }}
-                  >
+                  <p style={{ color: 'var(--ink-body)', fontSize: 13.5, marginBottom: 16 }}>{product.description}</p>
+
+                  {/* Size Guide Popup Modal (Opens when clicking "Size Guide" button) */}
+                  {sizeGuideOpen && (
                     <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: 8,
-                        flexWrap: 'wrap',
-                        marginBottom: 9,
-                      }}
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label="Frame Size Guide"
+                      className="overlay-backdrop"
+                      style={{ zIndex: 1200, padding: 16 }}
+                      onClick={() => setSizeGuideOpen(false)}
                     >
-                      <span style={{ fontSize: 11, color: '#d1d5db' }}>
-                        Find the measurements printed inside the arm of your frames
-                      </span>
-                      <span
+                      <div
+                        onClick={(e) => e.stopPropagation()}
                         style={{
-                          fontSize: 10.5,
-                          fontWeight: 700,
-                          letterSpacing: '0.08em',
-                          textTransform: 'uppercase',
-                          color: '#5eead4',
+                          width: '100%',
+                          maxWidth: 520,
+                          background: '#0d0f12',
+                          color: '#ffffff',
+                          borderRadius: 12,
+                          padding: '20px 22px 22px',
+                          border: '1px solid #2b3038',
+                          boxShadow: '0 24px 64px rgba(0,0,0,0.45)',
+                          position: 'relative',
                         }}
                       >
-                        Selected: {selectedSize}
-                      </span>
-                    </div>
-
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: '1fr 1fr auto',
-                        paddingBottom: 6,
-                        borderBottom: '1px solid rgba(255,255,255,0.14)',
-                        fontSize: 10,
-                        letterSpacing: '0.14em',
-                        textTransform: 'uppercase',
-                        color: '#9ca3af',
-                        fontWeight: 600,
-                      }}
-                    >
-                      <span>FRAME SIZE</span>
-                      <span>EYEGLASSES</span>
-                      <span style={{ textAlign: 'right' }}>FIT</span>
-                    </div>
-
-                    <div role="radiogroup" aria-label="Select Frame Size">
-                      {visibleSizeSpecs.map((spec) => {
-                        const isPicked = selectedSize === spec.key;
-                        const isPrimary = recommendedSize === spec.key;
-                        return (
-                          <button
-                            key={spec.key}
-                            type="button"
-                            role="radio"
-                            aria-checked={isPicked}
-                            onClick={() => setSelectedSize(spec.key)}
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: '1fr 1fr auto',
-                              alignItems: 'center',
-                              gap: 10,
-                              padding: '8px 10px',
-                              margin: '0 -10px',
-                              width: 'calc(100% + 20px)',
-                              background: isPicked ? 'rgba(94, 234, 212, 0.12)' : 'transparent',
-                              border: 'none',
-                              borderBottom: '1px solid rgba(255,255,255,0.1)',
-                              borderRadius: isPicked ? 6 : 0,
-                              cursor: 'pointer',
-                              textAlign: 'left',
-                              color: '#ffffff',
-                              transition: 'background 0.15s ease',
-                            }}
-                          >
-                            <span
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'flex-start',
+                            gap: 12,
+                            marginBottom: 14,
+                          }}
+                        >
+                          <div>
+                            <div
                               style={{
-                                fontFamily: 'var(--font-serif)',
-                                fontSize: 19,
+                                fontSize: 10.5,
                                 fontWeight: 700,
-                                letterSpacing: '-0.01em',
-                                color: isPicked ? '#5eead4' : '#ffffff',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 8,
+                                letterSpacing: '0.14em',
+                                textTransform: 'uppercase',
+                                color: '#5eead4',
+                                marginBottom: 4,
                               }}
                             >
-                              <span
+                              EYEFINITY SIZE GUIDE
+                            </div>
+                            <div style={{ fontSize: 13, color: '#d1d5db' }}>
+                              Find the measurements printed inside the arm of your frames
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setSizeGuideOpen(false)}
+                            aria-label="Close Size Guide"
+                            style={{
+                              width: 32,
+                              height: 32,
+                              borderRadius: '50%',
+                              border: '1px solid rgba(255,255,255,0.2)',
+                              background: 'rgba(255,255,255,0.08)',
+                              color: '#ffffff',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              cursor: 'pointer',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <X size={16} />
+                          </button>
+                        </div>
+
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: '1fr 1fr auto',
+                            paddingBottom: 8,
+                            borderBottom: '1px solid rgba(255,255,255,0.14)',
+                            fontSize: 10.5,
+                            letterSpacing: '0.14em',
+                            textTransform: 'uppercase',
+                            color: '#9ca3af',
+                            fontWeight: 600,
+                          }}
+                        >
+                          <span>FRAME SIZE</span>
+                          <span>EYEGLASSES</span>
+                          <span style={{ textAlign: 'right' }}>FIT</span>
+                        </div>
+
+                        <div role="radiogroup" aria-label="Select Frame Size">
+                          {visibleSizeSpecs.map((spec) => {
+                            const isPicked = selectedSize === spec.key;
+                            const isPrimary = recommendedSize === spec.key;
+                            return (
+                              <button
+                                key={spec.key}
+                                type="button"
+                                role="radio"
+                                aria-checked={isPicked}
+                                onClick={() => {
+                                  setSelectedSize(spec.key);
+                                  setSizeGuideOpen(false);
+                                }}
                                 style={{
-                                  width: 14,
-                                  height: 14,
-                                  borderRadius: '50%',
-                                  border: `2px solid ${isPicked ? '#5eead4' : '#6b7280'}`,
-                                  display: 'inline-flex',
+                                  display: 'grid',
+                                  gridTemplateColumns: '1fr 1fr auto',
                                   alignItems: 'center',
-                                  justifyContent: 'center',
-                                  flexShrink: 0,
+                                  gap: 10,
+                                  padding: '12px 10px',
+                                  margin: '0 -10px',
+                                  width: 'calc(100% + 20px)',
+                                  background: isPicked ? 'rgba(94, 234, 212, 0.14)' : 'transparent',
+                                  border: 'none',
+                                  borderBottom: '1px solid rgba(255,255,255,0.1)',
+                                  borderRadius: isPicked ? 6 : 0,
+                                  cursor: 'pointer',
+                                  textAlign: 'left',
+                                  color: '#ffffff',
+                                  transition: 'background 0.15s ease',
                                 }}
                               >
-                                {isPicked && (
-                                  <span
-                                    style={{
-                                      width: 6,
-                                      height: 6,
-                                      borderRadius: '50%',
-                                      background: '#5eead4',
-                                    }}
-                                  />
-                                )}
-                              </span>
-                              {spec.label}
-                            </span>
-                            <span style={{ fontSize: 13.5, color: isPicked ? '#ffffff' : '#e5e7eb', fontWeight: 500 }}>
-                              {spec.range}
-                            </span>
-                            <span style={{ textAlign: 'right' }}>
-                              {isPrimary ? (
                                 <span
                                   style={{
-                                    fontSize: 9.5,
+                                    fontFamily: 'var(--font-serif)',
+                                    fontSize: 22,
                                     fontWeight: 700,
-                                    letterSpacing: '0.07em',
-                                    textTransform: 'uppercase',
-                                    padding: '2px 7px',
-                                    borderRadius: 999,
-                                    background: 'rgba(94, 234, 212, 0.18)',
-                                    color: '#5eead4',
-                                    whiteSpace: 'nowrap',
+                                    letterSpacing: '-0.01em',
+                                    color: isPicked ? '#5eead4' : '#ffffff',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 8,
                                   }}
                                 >
-                                  Product Fit
+                                  <span
+                                    style={{
+                                      width: 15,
+                                      height: 15,
+                                      borderRadius: '50%',
+                                      border: `2px solid ${isPicked ? '#5eead4' : '#6b7280'}`,
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    {isPicked && (
+                                      <span
+                                        style={{
+                                          width: 7,
+                                          height: 7,
+                                          borderRadius: '50%',
+                                          background: '#5eead4',
+                                        }}
+                                      />
+                                    )}
+                                  </span>
+                                  {spec.label}
                                 </span>
-                              ) : isPicked ? (
-                                <span style={{ fontSize: 10, color: '#5eead4', fontWeight: 600 }}>Selected</span>
-                              ) : (
-                                <span style={{ fontSize: 10, color: '#9ca3af' }}>Select</span>
-                              )}
-                            </span>
+                                <span style={{ fontSize: 14, color: isPicked ? '#ffffff' : '#e5e7eb', fontWeight: 500 }}>
+                                  {spec.range}
+                                </span>
+                                <span style={{ textAlign: 'right' }}>
+                                  {isPrimary ? (
+                                    <span
+                                      style={{
+                                        fontSize: 10,
+                                        fontWeight: 700,
+                                        letterSpacing: '0.07em',
+                                        textTransform: 'uppercase',
+                                        padding: '3px 8px',
+                                        borderRadius: 999,
+                                        background: 'rgba(94, 234, 212, 0.18)',
+                                        color: '#5eead4',
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      Product Fit
+                                    </span>
+                                  ) : isPicked ? (
+                                    <span style={{ fontSize: 10.5, color: '#5eead4', fontWeight: 600 }}>Selected</span>
+                                  ) : (
+                                    <span style={{ fontSize: 10.5, color: '#9ca3af' }}>Select</span>
+                                  )}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 10,
+                            flexWrap: 'wrap',
+                            fontSize: 11.5,
+                            color: '#9ca3af',
+                            marginTop: 12,
+                          }}
+                        >
+                          <span>
+                            Category: <strong style={{ color: '#e5e7eb' }}>{product.price_tier || 'Standard'}</strong> • Recommended:{' '}
+                            <strong style={{ color: '#e5e7eb' }}>{recommendedSize}</strong> ({product.measurement_code || 'Standard Fit'})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSizeGuideOpen(false)}
+                            style={{
+                              background: 'rgba(255,255,255,0.1)',
+                              border: '1px solid rgba(255,255,255,0.2)',
+                              color: '#ffffff',
+                              borderRadius: 6,
+                              padding: '5px 12px',
+                              fontSize: 11.5,
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Done
                           </button>
-                        );
-                      })}
+                        </div>
+                      </div>
                     </div>
-
-                    <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 8 }}>
-                      Frame category: <strong style={{ color: '#e5e7eb' }}>{product.price_tier || 'Standard'}</strong> • Recommended size:{' '}
-                      <strong style={{ color: '#e5e7eb' }}>{recommendedSize}</strong> ({product.measurement_code || 'Standard Fit'}).
-                    </div>
-                  </div>
-
-                  <p style={{ color: 'var(--ink-body)', fontSize: 13.5, marginBottom: 16 }}>{product.description}</p>
+                  )}
 
               {/* Product Details & Measurements Table (Product ID + Model No + Frame Specs) */}
               <div className="card-box" style={{ background: 'var(--bg-ivory)', marginBottom: 18 }}>
