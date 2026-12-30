@@ -71,7 +71,7 @@ export function AppProvider({ children }) {
   }, []);
 
   const refreshSettings = useCallback(async () => {
-    const data = await apiRequest('/api/public/settings');
+    const data = await apiRequest('/api/public/settings', { bypassCache: true });
     if (data.settings) setSettings((prev) => ({ ...prev, ...data.settings }));
   }, []);
 

@@ -16,6 +16,7 @@ import {
   LayoutTemplate,
   LogOut,
   Mail,
+  MessageCircle,
   Package,
   Plus,
   RefreshCw,
@@ -229,6 +230,7 @@ export default function AdminDashboardPage() {
   const [smtpTestEmail, setSmtpTestEmail] = useState('');
   const [smtpTesting, setSmtpTesting] = useState(false);
   const [smtpTestResult, setSmtpTestResult] = useState(null);
+  const [whatsappSaving, setWhatsappSaving] = useState(false);
 
   const isAdmin = user && (user.role === 'admin' || user.role === 'super_admin');
 
@@ -987,6 +989,51 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const handleSaveWhatsApp = async (e, clearNumber = false) => {
+    e?.preventDefault();
+    setWhatsappSaving(true);
+    try {
+      const cleanNum = clearNumber
+        ? ''
+        : String(settingsDraft.whatsapp_number || '').replace(/\D/g, '').slice(0, 20);
+      const nextMsg =
+        String(settingsDraft.whatsapp_default_message || '').trim() ||
+        'Hello EYEFINITY, I would like assistance choosing frames or prescription lenses.';
+      const nextLabel =
+        String(settingsDraft.whatsapp_button_label || '').trim() || 'WhatsApp Concierge';
+
+      await apiRequest('/api/admin/settings', {
+        method: 'PUT',
+        body: {
+          settings: {
+            whatsapp_number: cleanNum,
+            whatsapp_default_message: nextMsg,
+            whatsapp_button_label: nextLabel,
+          },
+        },
+      });
+      setSettingsDraft((prev) => ({
+        ...prev,
+        whatsapp_number: cleanNum,
+        whatsapp_default_message: nextMsg,
+        whatsapp_button_label: nextLabel,
+      }));
+      await refreshSettings();
+      await loadAllAdmin();
+      notify(
+        clearNumber
+          ? 'WhatsApp number cleared.'
+          : cleanNum
+          ? `WhatsApp chat is now LIVE on +${cleanNum}!`
+          : 'WhatsApp settings saved.'
+      );
+    } catch (err) {
+      notify(err.message);
+    } finally {
+      setWhatsappSaving(false);
+    }
+  };
+
   const handleSaveSettings = async (e) => {
     e.preventDefault();
     try {
@@ -1117,6 +1164,12 @@ export default function AdminDashboardPage() {
       items: [
         { key: 'cms', label: 'Homepage CMS', count: sections.length, icon: LayoutTemplate },
         { key: 'inbox', label: 'Inbox & Subscribers', count: contactMessages.length, icon: Mail },
+        {
+          key: 'whatsapp',
+          label: 'WhatsApp Support',
+          count: String(settingsDraft.whatsapp_number || '').replace(/\D/g, '') ? 'ON' : 'OFF',
+          icon: MessageCircle,
+        },
         { key: 'smtp', label: 'Email & SMTP', count: smtpForm.enabled && smtpForm.configured ? 'ON' : 'OFF', icon: Send },
         { key: 'settings', label: 'Store Settings', icon: Settings },
       ],
@@ -3376,6 +3429,154 @@ export default function AdminDashboardPage() {
               </div>
             </div>
           )}
+
+          {/* ================= 10B. WHATSAPP CLICK-TO-CHAT MANAGER ================= */}
+          {tab === 'whatsapp' && (() => {
+            const cleanWaDigits = String(settingsDraft.whatsapp_number || '').replace(/\D/g, '').slice(0, 20);
+            const waMsg =
+              settingsDraft.whatsapp_default_message ||
+              'Hello EYEFINITY, I would like assistance choosing frames or prescription lenses.';
+            const waLabel = settingsDraft.whatsapp_button_label || 'WhatsApp Concierge';
+            const liveWaUrl = cleanWaDigits
+              ? `https://wa.me/${cleanWaDigits}?text=${encodeURIComponent(waMsg)}`
+              : '';
+            return (
+              <div className="grid-2" style={{ gap: 22, alignItems: 'start' }}>
+                <form onSubmit={(e) => handleSaveWhatsApp(e, false)} className="card-box">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+                    <div>
+                      <span className="eyebrow">FLOATING STOREFRONT CHAT BUTTON</span>
+                      <h2 className="h-card" style={{ margin: '2px 0 0' }}>
+                        WhatsApp Business Configuration
+                      </h2>
+                    </div>
+                    <span
+                      className={cleanWaDigits ? 'badge badge-teal' : 'badge'}
+                      style={{ fontSize: 11, fontWeight: 700 }}
+                    >
+                      {cleanWaDigits ? `LIVE (+${cleanWaDigits})` : 'NOT SET'}
+                    </span>
+                  </div>
+
+                  <p style={{ fontSize: 13, color: 'var(--ink-body)', marginTop: 0, marginBottom: 16 }}>
+                    Add or change your WhatsApp number anytime. Saving immediately updates the floating WhatsApp button across the entire EYEFINITY website so customers open a direct WhatsApp chat with your number.
+                  </p>
+
+                  <div className="field">
+                    <label htmlFor="wa-number">WhatsApp Number (Include Country Code) *</label>
+                    <input
+                      id="wa-number"
+                      className="input"
+                      placeholder="e.g. +1 416 555 0199 or +92 300 1234567"
+                      value={settingsDraft.whatsapp_number ?? ''}
+                      onChange={(e) =>
+                        setSettingsDraft((prev) => ({ ...prev, whatsapp_number: e.target.value }))
+                      }
+                    />
+                    <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', display: 'block', marginTop: 4 }}>
+                      {cleanWaDigits
+                        ? `Formatted international digits for WhatsApp link: +${cleanWaDigits}`
+                        : 'Enter digits with country code (spaces, dashes, and + are cleaned automatically).'}
+                    </span>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="wa-label">Floating Button Label</label>
+                    <input
+                      id="wa-label"
+                      className="input"
+                      placeholder="WhatsApp Concierge"
+                      value={settingsDraft.whatsapp_button_label ?? 'WhatsApp Concierge'}
+                      onChange={(e) =>
+                        setSettingsDraft((prev) => ({ ...prev, whatsapp_button_label: e.target.value }))
+                      }
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="wa-msg">Pre-filled Support Message</label>
+                    <textarea
+                      id="wa-msg"
+                      className="textarea"
+                      rows={3}
+                      placeholder="Hello EYEFINITY, I would like assistance choosing frames or prescription lenses."
+                      value={settingsDraft.whatsapp_default_message ?? ''}
+                      onChange={(e) =>
+                        setSettingsDraft((prev) => ({ ...prev, whatsapp_default_message: e.target.value }))
+                      }
+                    />
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 14 }}>
+                    <button type="submit" className="btn btn-primary" disabled={whatsappSaving}>
+                      <Save size={15} /> {whatsappSaving ? 'Saving...' : 'Save WhatsApp Number Live'}
+                    </button>
+                    {cleanWaDigits && (
+                      <button
+                        type="button"
+                        className="btn btn-outline"
+                        style={{ color: 'var(--danger)', borderColor: '#fecdca' }}
+                        disabled={whatsappSaving}
+                        onClick={() => handleSaveWhatsApp(null, true)}
+                      >
+                        <Trash2 size={14} /> Remove Number
+                      </button>
+                    )}
+                  </div>
+                </form>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  <div className="card-box" style={{ background: 'var(--bg-ivory)' }}>
+                    <span className="eyebrow">LIVE STOREFRONT PREVIEW &amp; TEST</span>
+                    <h3 className="h-card" style={{ margin: '4px 0 10px' }}>
+                      Direct Click-to-Chat Link
+                    </h3>
+                    {liveWaUrl ? (
+                      <>
+                        <div
+                          style={{
+                            padding: '10px 12px',
+                            background: '#ffffff',
+                            border: '1px solid var(--border)',
+                            borderRadius: 6,
+                            fontSize: 12,
+                            fontFamily: 'var(--font-mono)',
+                            wordBreak: 'break-all',
+                            marginBottom: 14,
+                            color: 'var(--ink-body)',
+                          }}
+                        >
+                          {liveWaUrl}
+                        </div>
+                        <a
+                          href={liveWaUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-accent btn-full"
+                          style={{ background: '#0d6b5f' }}
+                        >
+                          <MessageCircle size={16} /> Test Open WhatsApp Chat ({waLabel}) <ExternalLink size={14} />
+                        </a>
+                      </>
+                    ) : (
+                      <div className="alert alert-warn" style={{ marginBottom: 0, fontSize: 13 }}>
+                        No WhatsApp number saved yet. Enter a number with country code on the left and click <strong>Save WhatsApp Number Live</strong> to activate instant chat.
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="card-box">
+                    <span className="eyebrow">HOW IT WORKS</span>
+                    <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 13, color: 'var(--ink-body)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <li>Appears in the bottom-right corner on every customer page (Home, Shop, Product Details, Cart, Checkout, Virtual Try-On).</li>
+                      <li>Clicking opens <strong>WhatsApp Web</strong> on desktop or the <strong>WhatsApp App</strong> on mobile with your pre-filled message ready to send.</li>
+                      <li>Update or replace the number anytime from this dashboard — zero code changes required.</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* ================= 11. STORE SETTINGS ================= */}
           {tab === 'settings' && (

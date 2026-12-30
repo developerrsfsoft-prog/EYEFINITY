@@ -26,6 +26,7 @@ export function FloatingWhatsApp() {
   const [infoOpen, setInfoOpen] = useState(false);
   if (location.pathname.startsWith('/admin')) return null;
   const cleanNumber = (settings.whatsapp_number || '').replace(/\D/g, '');
+  const buttonLabel = (settings.whatsapp_button_label || '').trim() || 'WhatsApp Concierge';
   const message = encodeURIComponent(
     settings.whatsapp_default_message ||
       'Hello EYEFINITY, I would like assistance choosing frames or prescription lenses.'
@@ -42,7 +43,7 @@ export function FloatingWhatsApp() {
         aria-label="Chat with EYEFINITY optical support on WhatsApp"
       >
         <MessageCircle size={18} />
-        <span className="whatsapp-label">WhatsApp Concierge</span>
+        <span className="whatsapp-label">{buttonLabel}</span>
       </a>
     );
   }

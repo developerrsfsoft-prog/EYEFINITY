@@ -20,7 +20,9 @@ router.get(
       else if (r.value_type === 'number') settings[r.setting_key] = Number(r.setting_value);
       else settings[r.setting_key] = r.setting_value;
     }
-    res.set('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
+    res.set('Cache-Control', 'public, max-age=5, s-maxage=10, stale-while-revalidate=20');
+    res.set('CDN-Cache-Control', 'public, s-maxage=10, stale-while-revalidate=20');
+    res.set('Vercel-CDN-Cache-Control', 'public, s-maxage=10, stale-while-revalidate=20');
     res.json({ settings });
   })
 );
