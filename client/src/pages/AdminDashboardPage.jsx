@@ -2666,7 +2666,18 @@ export default function AdminDashboardPage() {
                             <strong>{o.customer_name}</strong>
                             <div className="mono-spec">{o.customer_email}</div>
                           </td>
-                          <td>{(o.items || []).length} item(s)</td>
+                          <td>
+                            <div><strong>{(o.items || []).length} item(s)</strong></div>
+                            {(o.items || []).slice(0, 2).map((it) => (
+                              <div key={it.id} className="mono-spec" style={{ fontSize: 11, marginTop: 2 }}>
+                                {it.title}
+                                {it.configuration?.frameSize ? (
+                                  <strong style={{ color: 'var(--accent)' }}> • Size: {it.configuration.frameSize}</strong>
+                                ) : null}
+                                {it.variant_name ? ` • ${it.variant_name}` : ''}
+                              </div>
+                            ))}
+                          </td>
                           <td>
                             <select
                               className="select"

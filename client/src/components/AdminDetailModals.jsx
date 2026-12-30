@@ -929,6 +929,14 @@ export function OrderDetailModal({ order, onClose, onUpdateOrder, onDeleteOrder 
                 <div>
                   <strong>{item.title}</strong> &times; {item.quantity}{' '}
                   {item.variant_name ? `(${item.variant_name})` : ''}
+                  {item.configuration?.frameSize && (
+                    <span
+                      className="badge badge-teal"
+                      style={{ marginLeft: 8, fontSize: 10.5, padding: '2px 8px', verticalAlign: 'middle' }}
+                    >
+                      Frame Size: {item.configuration.frameSize}
+                    </span>
+                  )}
                   {item.lens_type_name ? (
                     <div style={{ color: 'var(--accent)', fontWeight: 600 }}>
                       Lens: {item.configuration?.lensPackageName || item.lens_type_name}

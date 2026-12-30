@@ -374,7 +374,9 @@ export function AccountPage() {
                     {o.items.map((i) => (
                       <div key={i.id} style={{ fontSize: 13.5, marginBottom: 6 }}>
                         <strong>{i.title}</strong> &times; {i.quantity}{' '}
-                        {i.lens_type_name ? `• ${i.lens_type_name}` : ''}
+                        {i.variant_name ? `• Finish: ${i.variant_name}` : ''}
+                        {i.configuration?.frameSize ? ` • Size: ${i.configuration.frameSize}` : ''}
+                        {i.lens_type_name ? ` • ${i.lens_type_name}` : ''}
                       </div>
                     ))}
                   </div>

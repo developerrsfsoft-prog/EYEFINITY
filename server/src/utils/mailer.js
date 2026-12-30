@@ -283,6 +283,7 @@ export async function sendOrderConfirmationEmails(db, order) {
           <td style="padding:10px 8px;border-bottom:1px solid #e4e1d8;">
             <strong>${escapeHtml(it.title)}</strong>
             ${it.variant_name ? `<div style="font-size:12px;color:#64748b;">Finish: ${escapeHtml(it.variant_name)}</div>` : ''}
+            ${it.configuration?.frameSize ? `<div style="font-size:12px;color:#0f172a;font-weight:600;">Frame Size: ${escapeHtml(it.configuration.frameSize)}</div>` : ''}
             ${it.lens_type_name ? `<div style="font-size:12px;color:#0e4d45;">Lenses: ${escapeHtml(it.lens_type_name)}</div>` : ''}
           </td>
           <td style="padding:10px 8px;border-bottom:1px solid #e4e1d8;text-align:center;">${Number(it.quantity || 1)}</td>

@@ -581,7 +581,17 @@ export function CheckoutPage() {
                         <span>{formatCAD(item.line_total_cad)}</span>
                       </div>
                       {item.variant_name && (
-                        <div style={{ color: 'var(--ink-muted)' }}>Finish: {item.variant_name}</div>
+                        <div style={{ color: 'var(--ink-muted)' }}>
+                          Finish: {item.variant_name}
+                          {item.configuration?.frameSize ? (
+                            <> • Frame Size: <strong style={{ color: 'var(--ink)' }}>{item.configuration.frameSize}</strong></>
+                          ) : null}
+                        </div>
+                      )}
+                      {!item.variant_name && item.configuration?.frameSize && (
+                        <div style={{ color: 'var(--ink-muted)' }}>
+                          Frame Size: <strong style={{ color: 'var(--ink)' }}>{item.configuration.frameSize}</strong>
+                        </div>
                       )}
                       {item.lens_type_name && (
                         <div style={{ color: 'var(--accent)' }}>Lenses: {item.lens_type_name}</div>
@@ -748,7 +758,15 @@ export function OrderConfirmationPage() {
                       <tr key={i.id}>
                         <td>
                           <strong>{i.title}</strong>
-                          {i.variant_name && <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Finish: {i.variant_name}</div>}
+                          {(i.variant_name || i.configuration?.frameSize) && (
+                            <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
+                              {i.variant_name ? `Finish: ${i.variant_name}` : ''}
+                              {i.variant_name && i.configuration?.frameSize ? ' • ' : ''}
+                              {i.configuration?.frameSize ? (
+                                <>Frame Size: <strong style={{ color: 'var(--ink)' }}>{i.configuration.frameSize}</strong></>
+                              ) : null}
+                            </div>
+                          )}
                           {i.lens_type_name && <div style={{ fontSize: 12, color: 'var(--accent)' }}>Lenses: {i.lens_type_name}</div>}
                           {i.lens_coatings?.length > 0 && (
                             <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>

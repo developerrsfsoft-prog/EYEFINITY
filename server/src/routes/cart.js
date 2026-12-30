@@ -186,13 +186,19 @@ router.post(
     let product = null;
     if (d.product_id) {
       product = await db.get(
-        'SELECT id, price_cad, name FROM products WHERE id = ? AND is_visible = 1',
+        'SELECT id, price_cad, name, default_size, fit_category FROM products WHERE id = ? AND is_visible = 1',
         d.product_id
       );
       if (!product) {
         return res.status(404).json({ error: 'Selected product was not found.' });
       }
       framePrice = Number(product.price_cad);
+      if (!d.configuration?.frameSize) {
+        d.configuration = {
+          ...(d.configuration || {}),
+          frameSize: product.default_size || product.fit_category || 'Medium',
+        };
+      }
       if (d.variant_id) {
         const variant = await db.get(
           'SELECT price_delta_cad FROM product_variants WHERE id = ? AND product_id = ?',
