@@ -15,7 +15,7 @@ export async function seedDatabase() {
       const fastCheck = await db.get(
         "SELECT COUNT(*) AS c FROM products WHERE is_visible = 1 AND product_type = 'eyeglasses'"
       );
-      if (fastCheck?.c >= 70) {
+      if (fastCheck?.c >= 55) {
         return;
       }
     } catch {
@@ -33,7 +33,7 @@ export async function seedDatabase() {
     db.get('SELECT COUNT(*) AS c FROM homepage_sections'),
     db.get('SELECT COUNT(*) AS c FROM website_settings'),
   ]);
-  if (adminRow && mensCat && visibleProds?.c >= 70 && secRow?.c >= 11 && setRow?.c >= 20) {
+  if (adminRow && mensCat && visibleProds?.c >= 55 && secRow?.c >= 11 && setRow?.c >= 20) {
     return;
   }
 

@@ -20,7 +20,7 @@ import SeoHead from '../components/SeoHead';
 import ProductCard from '../components/ProductCard';
 import InlineProductTryOn from '../components/InlineProductTryOn';
 import LensSelectorDrawer from '../components/LensSelectorDrawer';
-import { buildLiveLensPackages } from '../utils/lensPackages';
+import { buildLiveLensPackages, FRAME_SIZE_SPECS } from '../utils/lensPackages';
 
 export default function ProductDetailPage() {
   const { slug } = useParams();
@@ -41,6 +41,9 @@ export default function ProductDetailPage() {
   const [related, setRelated] = useState(initialCached?.related || []);
   const [activeImage, setActiveImage] = useState(initialProduct?.primary_image || '');
   const [selectedVariant, setSelectedVariant] = useState(initialVariant);
+  const [selectedSize, setSelectedSize] = useState(
+    initialProduct?.default_size || initialProduct?.fit_category || 'Medium'
+  );
   const [lensData, setLensData] = useState(
     initialLensesCache || { lensTypes: [], lensCoatings: [] }
   );
@@ -86,6 +89,9 @@ export default function ProductDetailPage() {
         cached.product.variants?.[0] ||
         null;
       setSelectedVariant(matched);
+      const cachedSizes = cached.product.available_sizes || ['Small', 'Medium', 'Large'];
+      const cachedDef = cached.product.default_size || cached.product.fit_category || 'Medium';
+      setSelectedSize(cachedSizes.includes(cachedDef) ? cachedDef : cachedSizes[0] || 'Medium');
       setLoading(false);
     } else {
       setLoading(true);
@@ -104,6 +110,9 @@ export default function ProductDetailPage() {
           res.product.variants?.[0] ||
           null;
         setSelectedVariant(matchedVariant);
+        const prodSizes = res.product.available_sizes || ['Small', 'Medium', 'Large'];
+        const prodDef = res.product.default_size || res.product.fit_category || 'Medium';
+        setSelectedSize(prodSizes.includes(prodDef) ? prodDef : prodSizes[0] || 'Medium');
       })
       .catch((err) => {
         if (!cancelled) setError(err.message);
@@ -200,7 +209,11 @@ export default function ProductDetailPage() {
         variant_id: selectedVariant?.id || null,
         item_type: 'product',
         quantity: 1,
-        configuration: { purchaseMode: 'frame_only', lensPackage: 'Frame Only (No Lenses)' },
+        configuration: {
+          purchaseMode: 'frame_only',
+          lensPackage: 'Frame Only (No Lenses)',
+          frameSize: selectedSize,
+        },
       });
       setLensDrawerOpen(false);
     } catch (err) {
@@ -289,6 +302,7 @@ export default function ProductDetailPage() {
         prescription_id: prescriptionId,
         configuration: {
           purchaseMode: 'frame_with_lenses',
+          frameSize: selectedSize,
           lensPackageId: selectedLensPkg.id,
           lensPackageName: selectedLensPkg.name,
           indexLabel: selectedLensPkg.indexLabel,
@@ -358,9 +372,13 @@ export default function ProductDetailPage() {
             {/* Product Specs & Actions */}
             <div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
-                {product.badge && <span className="badge badge-teal">{product.badge}</span>}
+                {product.price_tier && (
+                  <span className="badge badge-teal">{product.price_tier.toUpperCase()} TIER</span>
+                )}
+                {product.gender_group === 'unisex' && (
+                  <span className="badge">MEN &amp; WOMEN (UNISEX)</span>
+                )}
                 {product.shape_name && <span className="badge">{product.shape_name} Shape</span>}
-                {product.is_placeholder ? <span className="badge">Placeholder Catalog Item</span> : null}
               </div>
 
               <h1 className="h-section" style={{ marginTop: 4, marginBottom: 6 }}>
@@ -380,22 +398,44 @@ export default function ProductDetailPage() {
                 ) : null}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
                 <span style={{ fontSize: 26, fontWeight: 600 }}>
                   {formatCAD(totalConfiguredPrice)}
                 </span>
                 <span style={{ fontSize: 12.5, fontWeight: 400, color: 'var(--ink-muted)' }}>
                   {selectedLensPkg
-                    ? `Frame ${formatCAD(framePrice)} + ${selectedLensPkg.shortName} ${formatCAD(lensAddonPrice)}`
+                    ? `Frame ${formatCAD(framePrice)} + ${selectedLensPkg.name} (${lensAddonPrice === 0 ? 'Free' : formatCAD(lensAddonPrice)})`
                     : '(Frame Only • CAD)'}
                 </span>
               </div>
 
+              <div
+                style={{
+                  padding: '9px 12px',
+                  borderRadius: 6,
+                  background: '#f5f8f7',
+                  border: '1px solid #d5e6e2',
+                  fontSize: 12,
+                  color: '#0e4d45',
+                  marginBottom: 16,
+                  lineHeight: 1.45,
+                }}
+              >
+                <strong>Official EYEFINITY Offer:</strong> 10% off on your first order • Multi-frame savings:{' '}
+                {product.price_tier === 'Luxury'
+                  ? 'Add a Standard or Premium frame at 60% Off'
+                  : product.price_tier === 'Premium'
+                  ? 'Add a Standard or Premium frame at 40% Off'
+                  : product.price_tier === 'Kids'
+                  ? 'All Kids frames C$ 129 CAD + 10% first-order savings'
+                  : 'Add up to 2 extra Standard frames at 30% Off'}
+              </div>
+
               <p style={{ color: 'var(--ink-body)', marginBottom: 20 }}>{product.description}</p>
 
-              {/* Color Swatches */}
+              {/* Color Swatches (Respects Admin Show/Hide Color Settings) */}
               {product.variants?.length > 0 && (
-                <div style={{ marginBottom: 20 }}>
+                <div style={{ marginBottom: 18 }}>
                   <div style={{ fontSize: 11.5, fontWeight: 600, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 8 }}>
                     Finish: {selectedVariant?.color_name}
                   </div>
@@ -405,14 +445,182 @@ export default function ProductDetailPage() {
                         key={v.id}
                         type="button"
                         className={`swatch-dot ${selectedVariant?.id === v.id ? 'active' : ''}`}
-                        style={{ backgroundColor: v.color_hex, width: 24, height: 24 }}
+                        style={{ backgroundColor: v.color_hex, width: 26, height: 26 }}
                         onClick={() => setSelectedVariant(v)}
                         title={v.color_name}
+                        aria-label={`Select color ${v.color_name}`}
                       />
                     ))}
                   </div>
                 </div>
               )}
+
+              {/* Editorial Frame Size Chart & Interactive Selector (Matches Reference Screenshot + Admin Visibility Toggles) */}
+              {(() => {
+                const enabledSizes = Array.isArray(product.available_sizes) && product.available_sizes.length > 0
+                  ? product.available_sizes
+                  : ['Small', 'Medium', 'Large'];
+                const visibleSizeSpecs = FRAME_SIZE_SPECS.filter((s) => enabledSizes.includes(s.key));
+                const recommendedSize = product.default_size || product.fit_category || 'Medium';
+                return (
+                  <div
+                    style={{
+                      marginBottom: 20,
+                      background: '#0d0f12',
+                      color: '#ffffff',
+                      borderRadius: 10,
+                      padding: '16px 18px',
+                      border: '1px solid #22262d',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                        marginBottom: 12,
+                      }}
+                    >
+                      <span style={{ fontSize: 11.5, color: '#d1d5db' }}>
+                        Find the measurements printed inside the arm of your frames
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          letterSpacing: '0.08em',
+                          textTransform: 'uppercase',
+                          color: '#5eead4',
+                        }}
+                      >
+                        Selected: {selectedSize}
+                      </span>
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: '1fr 1fr auto',
+                        paddingBottom: 8,
+                        borderBottom: '1px solid rgba(255,255,255,0.14)',
+                        fontSize: 10.5,
+                        letterSpacing: '0.14em',
+                        textTransform: 'uppercase',
+                        color: '#9ca3af',
+                        fontWeight: 600,
+                      }}
+                    >
+                      <span>FRAME SIZE</span>
+                      <span>EYEGLASSES</span>
+                      <span style={{ textAlign: 'right' }}>FIT</span>
+                    </div>
+
+                    <div role="radiogroup" aria-label="Select Frame Size">
+                      {visibleSizeSpecs.map((spec) => {
+                        const isPicked = selectedSize === spec.key;
+                        const isPrimary = recommendedSize === spec.key;
+                        return (
+                          <button
+                            key={spec.key}
+                            type="button"
+                            role="radio"
+                            aria-checked={isPicked}
+                            onClick={() => setSelectedSize(spec.key)}
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: '1fr 1fr auto',
+                              alignItems: 'center',
+                              gap: 10,
+                              padding: '11px 10px',
+                              margin: '0 -10px',
+                              width: 'calc(100% + 20px)',
+                              background: isPicked ? 'rgba(94, 234, 212, 0.12)' : 'transparent',
+                              border: 'none',
+                              borderBottom: '1px solid rgba(255,255,255,0.1)',
+                              borderRadius: isPicked ? 6 : 0,
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                              color: '#ffffff',
+                              transition: 'background 0.15s ease',
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontFamily: 'var(--font-serif)',
+                                fontSize: 22,
+                                fontWeight: 700,
+                                letterSpacing: '-0.01em',
+                                color: isPicked ? '#5eead4' : '#ffffff',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 8,
+                              }}
+                            >
+                              <span
+                                style={{
+                                  width: 15,
+                                  height: 15,
+                                  borderRadius: '50%',
+                                  border: `2px solid ${isPicked ? '#5eead4' : '#6b7280'}`,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {isPicked && (
+                                  <span
+                                    style={{
+                                      width: 7,
+                                      height: 7,
+                                      borderRadius: '50%',
+                                      background: '#5eead4',
+                                    }}
+                                  />
+                                )}
+                              </span>
+                              {spec.label}
+                            </span>
+                            <span style={{ fontSize: 14, color: isPicked ? '#ffffff' : '#e5e7eb', fontWeight: 500 }}>
+                              {spec.range}
+                            </span>
+                            <span style={{ textAlign: 'right' }}>
+                              {isPrimary ? (
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    fontWeight: 700,
+                                    letterSpacing: '0.07em',
+                                    textTransform: 'uppercase',
+                                    padding: '3px 8px',
+                                    borderRadius: 999,
+                                    background: 'rgba(94, 234, 212, 0.18)',
+                                    color: '#5eead4',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  Product Fit
+                                </span>
+                              ) : isPicked ? (
+                                <span style={{ fontSize: 10.5, color: '#5eead4', fontWeight: 600 }}>Selected</span>
+                              ) : (
+                                <span style={{ fontSize: 10.5, color: '#9ca3af' }}>Select</span>
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 10 }}>
+                      Frame category: <strong style={{ color: '#e5e7eb' }}>{product.price_tier || 'Standard'}</strong> • Recommended size:{' '}
+                      <strong style={{ color: '#e5e7eb' }}>{recommendedSize}</strong> ({product.measurement_code || 'Standard Fit'}).
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Compact Applied Lens Banner (shown cleanly only after choosing a lens in the 3-step drawer) */}
               {isOpticalFrame && selectedLensPkg && (
@@ -664,6 +872,7 @@ export default function ProductDetailPage() {
         onClose={() => setLensDrawerOpen(false)}
         product={product}
         selectedVariant={selectedVariant}
+        selectedSize={selectedSize}
         lensPackages={lensPackages}
         selectedPackageId={selectedPackageId}
         onSelectPackageId={setSelectedPackageId}

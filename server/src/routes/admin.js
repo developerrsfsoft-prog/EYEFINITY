@@ -33,6 +33,14 @@ async function ensureInventoryColumns(db) {
     'ALTER TABLE products ADD COLUMN low_stock_threshold INTEGER NOT NULL DEFAULT 5',
     "ALTER TABLE products ADD COLUMN product_code TEXT DEFAULT ''",
     "ALTER TABLE products ADD COLUMN model_no TEXT DEFAULT ''",
+    "ALTER TABLE products ADD COLUMN price_tier TEXT NOT NULL DEFAULT 'Standard'",
+    "ALTER TABLE products ADD COLUMN gender_group TEXT NOT NULL DEFAULT 'men'",
+    "ALTER TABLE products ADD COLUMN default_size TEXT NOT NULL DEFAULT 'Medium'",
+    `ALTER TABLE products ADD COLUMN available_sizes_json TEXT NOT NULL DEFAULT '["Small","Medium","Large"]'`,
+    'ALTER TABLE product_variants ADD COLUMN is_visible INTEGER NOT NULL DEFAULT 1',
+    "ALTER TABLE lens_types ADD COLUMN category_group TEXT NOT NULL DEFAULT 'single_vision'",
+    'ALTER TABLE orders ADD COLUMN discount_cad REAL NOT NULL DEFAULT 0',
+    "ALTER TABLE orders ADD COLUMN discount_label TEXT DEFAULT ''",
   ]) {
     try {
       await db.run(sql);
@@ -202,7 +210,9 @@ router.get(
        LEFT JOIN frame_shapes fs ON fs.id = p.frame_shape_id
        ORDER BY p.sort_order ASC, p.id DESC`
     );
-    const hydrated = (await hydrateProducts(db, rows)).map(attachInventoryMeta);
+    const hydrated = (await hydrateProducts(db, rows, { includeHiddenVariants: true })).map(
+      attachInventoryMeta
+    );
     res.json({ products: hydrated });
   })
 );
@@ -229,6 +239,13 @@ const productSchema = z.object({
   frame_width_mm: z.number().int().nullable().optional(),
   measurement_code: z.string().max(40).optional().default(''),
   fit_category: z.string().max(40).optional().default('Medium'),
+  price_tier: z.enum(['Standard', 'Premium', 'Luxury', 'Kids']).optional().default('Standard'),
+  gender_group: z.enum(['men', 'women', 'unisex', 'kids']).optional().default('men'),
+  default_size: z.enum(['Small', 'Medium', 'Large', 'XL']).optional().default('Medium'),
+  available_sizes: z
+    .array(z.enum(['Small', 'Medium', 'Large', 'XL']))
+    .min(1)
+    .optional(),
   is_featured: z.boolean().optional().default(false),
   is_visible: z.boolean().optional().default(true),
   is_placeholder: z.boolean().optional().default(true),
@@ -242,10 +259,12 @@ const productSchema = z.object({
   variants: z
     .array(
       z.object({
+        id: z.number().int().positive().optional(),
         color_name: z.string().min(1).max(60),
         color_hex: z.string().min(4).max(20),
         sku_suffix: z.string().max(20).optional().default(''),
         is_default: z.boolean().optional().default(false),
+        is_visible: z.boolean().optional().default(true),
       })
     )
     .optional(),
@@ -277,14 +296,18 @@ router.post(
           ? 'low_stock'
           : 'in_stock';
       const product = await withTransaction(async (tx) => {
+        const availableSizes = d.available_sizes?.length
+          ? d.available_sizes
+          : ['Small', 'Medium', 'Large'];
+        const defaultSize = d.default_size || d.fit_category || 'Medium';
         const info = await tx.run(
           `INSERT INTO products (
             sku, product_code, model_no, name, slug, category_id, frame_shape_id, product_type, subtitle, description,
             material, price_cad, badge, lens_width_mm, bridge_width_mm, temple_length_mm,
-            frame_width_mm, measurement_code, fit_category, is_featured, is_visible,
-            is_placeholder, tryon_supported, tryon_style_key, tryon_color_hex,
+            frame_width_mm, measurement_code, fit_category, price_tier, gender_group, default_size, available_sizes_json,
+            is_featured, is_visible, is_placeholder, tryon_supported, tryon_style_key, tryon_color_hex,
             stock_quantity, sold_count, low_stock_threshold, stock_status
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           sanitizeText(d.sku, 60),
           sanitizeText(d.product_code || '', 60),
           sanitizeText(d.model_no || d.sku, 80),
@@ -303,7 +326,11 @@ router.post(
           d.temple_length_mm ?? null,
           d.frame_width_mm ?? null,
           measurementCode,
-          sanitizeText(d.fit_category, 40),
+          sanitizeText(defaultSize, 40),
+          d.price_tier || 'Standard',
+          d.gender_group || 'men',
+          defaultSize,
+          JSON.stringify(availableSizes),
           d.is_featured ? 1 : 0,
           d.is_visible ? 1 : 0,
           d.is_placeholder ? 1 : 0,
@@ -329,21 +356,21 @@ router.post(
         const vars = d.variants?.length
           ? d.variants
           : [
-              {
-                color_name: 'Matte Black',
-                color_hex: d.tryon_color_hex || '#1A1A1A',
-                sku_suffix: 'BLK',
-                is_default: true,
-              },
+              { color_name: 'Matte Black', color_hex: d.tryon_color_hex || '#1A1A1A', sku_suffix: 'BLK', is_default: true, is_visible: true },
+              { color_name: 'Midnight Navy', color_hex: '#1E2E4A', sku_suffix: 'NVY', is_default: false, is_visible: true },
+              { color_name: 'Havana Tortoise', color_hex: '#6E4224', sku_suffix: 'TOR', is_default: false, is_visible: true },
+              { color_name: 'Slate Grey', color_hex: '#5B636E', sku_suffix: 'GRY', is_default: false, is_visible: true },
+              { color_name: 'Crystal Silver', color_hex: '#94A3B8', sku_suffix: 'SLV', is_default: false, is_visible: true },
             ];
         for (const v of vars) {
           await tx.run(
-            'INSERT INTO product_variants (product_id, color_name, color_hex, sku_suffix, is_default) VALUES (?, ?, ?, ?, ?)',
+            'INSERT INTO product_variants (product_id, color_name, color_hex, sku_suffix, is_default, is_visible) VALUES (?, ?, ?, ?, ?, ?)',
             pid,
             sanitizeText(v.color_name, 60),
             v.color_hex,
             sanitizeText(v.sku_suffix, 20),
-            v.is_default ? 1 : 0
+            v.is_default ? 1 : 0,
+            v.is_visible === false ? 0 : 1
           );
         }
 
@@ -356,7 +383,7 @@ router.post(
            WHERE p.id = ?`,
           pid
         );
-        return attachInventoryMeta((await hydrateProducts(tx, [row]))[0]);
+        return attachInventoryMeta((await hydrateProducts(tx, [row], { includeHiddenVariants: true }))[0]);
       });
       res.status(201).json({ product });
     } catch (err) {
@@ -401,12 +428,18 @@ router.put(
     const nextStockStatus =
       nextStockQty <= 0 ? 'out_of_stock' : nextStockQty <= nextLowThresh ? 'low_stock' : 'in_stock';
 
+    const nextDefaultSize = d.default_size ?? d.fit_category ?? existing.default_size ?? existing.fit_category ?? 'Medium';
+    const nextAvailableSizesJson = d.available_sizes
+      ? JSON.stringify(d.available_sizes)
+      : existing.available_sizes_json || '["Small","Medium","Large"]';
+
     await db.run(
       `UPDATE products SET
         sku = ?, product_code = ?, model_no = ?, name = ?, slug = ?, category_id = ?, frame_shape_id = ?, product_type = ?,
         subtitle = ?, description = ?, material = ?, price_cad = ?, badge = ?,
         lens_width_mm = ?, bridge_width_mm = ?, temple_length_mm = ?, frame_width_mm = ?,
-        measurement_code = ?, fit_category = ?, is_featured = ?, is_visible = ?,
+        measurement_code = ?, fit_category = ?, price_tier = ?, gender_group = ?, default_size = ?, available_sizes_json = ?,
+        is_featured = ?, is_visible = ?,
         is_placeholder = ?, tryon_supported = ?, tryon_style_key = ?, tryon_color_hex = ?,
         stock_quantity = ?, sold_count = ?, low_stock_threshold = ?, stock_status = ?,
         updated_at = datetime('now')
@@ -429,7 +462,11 @@ router.put(
       d.temple_length_mm !== undefined ? d.temple_length_mm : existing.temple_length_mm,
       d.frame_width_mm !== undefined ? d.frame_width_mm : existing.frame_width_mm,
       measurementCode,
-      d.fit_category ?? existing.fit_category,
+      nextDefaultSize,
+      d.price_tier ?? existing.price_tier ?? 'Standard',
+      d.gender_group ?? existing.gender_group ?? 'men',
+      nextDefaultSize,
+      nextAvailableSizesJson,
       d.is_featured !== undefined ? (d.is_featured ? 1 : 0) : existing.is_featured,
       d.is_visible !== undefined ? (d.is_visible ? 1 : 0) : existing.is_visible,
       d.is_placeholder !== undefined ? (d.is_placeholder ? 1 : 0) : existing.is_placeholder,
@@ -467,12 +504,13 @@ router.put(
       for (let idx = 0; idx < d.variants.length; idx++) {
         const v = d.variants[idx];
         await db.run(
-          'INSERT INTO product_variants (product_id, color_name, color_hex, sku_suffix, is_default) VALUES (?, ?, ?, ?, ?)',
+          'INSERT INTO product_variants (product_id, color_name, color_hex, sku_suffix, is_default, is_visible) VALUES (?, ?, ?, ?, ?, ?)',
           pid,
           sanitizeText(v.color_name, 60),
           v.color_hex,
           sanitizeText(v.sku_suffix || `V${idx + 1}`, 20),
-          v.is_default || idx === 0 ? 1 : 0
+          v.is_default || idx === 0 ? 1 : 0,
+          v.is_visible === false ? 0 : 1
         );
       }
     }
@@ -486,7 +524,87 @@ router.put(
        WHERE p.id = ?`,
       pid
     );
-    res.json({ product: attachInventoryMeta((await hydrateProducts(db, [row]))[0]) });
+    res.json({
+      product: attachInventoryMeta((await hydrateProducts(db, [row], { includeHiddenVariants: true }))[0]),
+    });
+  })
+);
+
+router.patch(
+  '/products/:id/options',
+  asyncHandler(async (req, res) => {
+    const pid = Number(req.params.id);
+    const db = getDb();
+    await ensureInventoryColumns(db);
+    const existing = await db.get('SELECT * FROM products WHERE id = ?', pid);
+    if (!existing) return res.status(404).json({ error: 'Product not found.' });
+
+    const validSizes = ['Small', 'Medium', 'Large', 'XL'];
+    const nextDefaultSize = validSizes.includes(req.body?.default_size)
+      ? req.body.default_size
+      : existing.default_size || existing.fit_category || 'Medium';
+
+    let nextAvailableSizes;
+    if (Array.isArray(req.body?.available_sizes)) {
+      nextAvailableSizes = req.body.available_sizes.filter((s) => validSizes.includes(s));
+      if (nextAvailableSizes.length === 0) {
+        return res.status(400).json({ error: 'At least one frame size must remain visible.' });
+      }
+    } else {
+      try {
+        nextAvailableSizes = JSON.parse(existing.available_sizes_json || '["Small","Medium","Large"]');
+      } catch {
+        nextAvailableSizes = ['Small', 'Medium', 'Large'];
+      }
+    }
+
+    const validTiers = ['Standard', 'Premium', 'Luxury', 'Kids'];
+    const nextTier = validTiers.includes(req.body?.price_tier)
+      ? req.body.price_tier
+      : existing.price_tier || 'Standard';
+
+    const validGenders = ['men', 'women', 'unisex', 'kids'];
+    const nextGender = validGenders.includes(req.body?.gender_group)
+      ? req.body.gender_group
+      : existing.gender_group || 'men';
+
+    await db.run(
+      `UPDATE products
+       SET default_size = ?, fit_category = ?, available_sizes_json = ?, price_tier = ?, gender_group = ?, updated_at = datetime('now')
+       WHERE id = ?`,
+      nextDefaultSize,
+      nextDefaultSize,
+      JSON.stringify(nextAvailableSizes),
+      nextTier,
+      nextGender,
+      pid
+    );
+
+    if (Array.isArray(req.body?.variant_visibility)) {
+      for (const item of req.body.variant_visibility) {
+        const vid = Number(item.id);
+        if (!vid) continue;
+        await db.run(
+          "UPDATE product_variants SET is_visible = ?, updated_at = datetime('now') WHERE id = ? AND product_id = ?",
+          item.is_visible ? 1 : 0,
+          vid,
+          pid
+        );
+      }
+    }
+
+    const row = await db.get(
+      `SELECT p.*, c.name AS category_name, c.slug AS category_slug,
+              fs.name AS shape_name, fs.slug AS shape_slug
+       FROM products p
+       JOIN categories c ON c.id = p.category_id
+       LEFT JOIN frame_shapes fs ON fs.id = p.frame_shape_id
+       WHERE p.id = ?`,
+      pid
+    );
+    res.json({
+      product: attachInventoryMeta((await hydrateProducts(db, [row], { includeHiddenVariants: true }))[0]),
+    });
   })
 );
 

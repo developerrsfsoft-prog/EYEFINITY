@@ -113,24 +113,31 @@ function LensPackageGraphic({ previewKey }) {
 const POWER_TYPES = [
   {
     id: 'single_vision',
-    title: 'Single Vision',
-    subtitle: 'For distance or near vision (Anti-Glare, Blue-Cut, High-Index & Photochromic)',
-    badge: 'MOST COMMON',
+    title: 'With Power (Single Vision Prescription)',
+    subtitle: 'Anti Glare Premium (Free), Normal Blue Screen (Free), Owndays Japan Blu+ & iShield',
+    badge: 'FREE – C$ 80',
     icon: Eye,
-  },
-  {
-    id: 'progressive',
-    title: 'Bifocal / Progressive',
-    subtitle: 'Seamless all-distance clarity — far, computer & reading in one lens',
-    badge: 'NO-LINE',
-    icon: Sparkles,
   },
   {
     id: 'zero_power',
     title: 'Zero Power (Non-Prescription)',
-    subtitle: 'Block 95% screen blue light or outdoor UV protection — no Rx needed',
-    badge: 'SCREEN PROTECT',
+    subtitle: 'Blue Screen Blu Photochromatic, Blue Screen Anti Fog & All Tinted Colors',
+    badge: 'C$ 15 – C$ 25',
     icon: Shield,
+  },
+  {
+    id: 'reading_power',
+    title: 'Add Power / Reading Power (+)',
+    subtitle: 'No Addition — No extra charge applied for reading power (+) additions',
+    badge: 'NO EXTRA CHARGE',
+    icon: Sparkles,
+  },
+  {
+    id: 'progressive',
+    title: 'Progressive or Bifocals',
+    subtitle: 'Regular Bifocal, Circular Bifocal KT, Normal & Wide View Progressives',
+    badge: 'C$ 15 – C$ 110',
+    icon: Sparkles,
   },
   {
     id: 'frame_only',
@@ -146,6 +153,7 @@ export default function LensSelectorDrawer({
   onClose,
   product,
   selectedVariant,
+  selectedSize = 'Medium',
   lensPackages = [],
   selectedPackageId,
   onSelectPackageId,
@@ -198,15 +206,12 @@ export default function LensSelectorDrawer({
 
   const visiblePackages = useMemo(() => {
     if (powerType === 'progressive') {
-      return [
-        ...lensPackages.filter((p) => p.needsAddPower),
-        ...lensPackages.filter((p) => !p.needsAddPower),
-      ];
+      return lensPackages.filter((p) => p.categoryGroup === 'progressive_bifocal');
     }
     if (powerType === 'zero_power') {
-      return lensPackages.filter((p) => p.supportsZeroPower || p.id === 'anti-glare-basic');
+      return lensPackages.filter((p) => p.categoryGroup === 'zero_power');
     }
-    return lensPackages;
+    return lensPackages.filter((p) => p.categoryGroup === 'single_vision');
   }, [lensPackages, powerType]);
 
   if (!open || !product) return null;
@@ -320,11 +325,11 @@ export default function LensSelectorDrawer({
         od_sph: manualRx.od_sph || '0.00',
         od_cyl: manualRx.od_cyl || '0.00',
         od_axis: Number(manualRx.od_cyl || 0) !== 0 ? String(manualRx.od_axis || '') : '',
-        od_add: selectedPkg?.needsAddPower ? manualRx.od_add || '+1.50' : '',
+        od_add: (selectedPkg?.needsAddPower || powerType === 'reading_power') ? manualRx.od_add || '+1.50' : '',
         os_sph: osSph || '0.00',
         os_cyl: osCyl || '0.00',
         os_axis: Number(osCyl || 0) !== 0 ? String(osAxis || '') : '',
-        os_add: selectedPkg?.needsAddPower ? osAdd || '+1.50' : '',
+        os_add: (selectedPkg?.needsAddPower || powerType === 'reading_power') ? osAdd || '+1.50' : '',
         pd_single: manualRx.pd_single || '63.0',
         prescription_date: manualRx.prescription_date || new Date().toISOString().slice(0, 10),
         notes: `Entered in Lens Drawer (${selectedPkg?.name || 'Optical Lens'})`,
@@ -596,7 +601,7 @@ export default function LensSelectorDrawer({
                 textOverflow: 'ellipsis',
               }}
             >
-              {product.name} • {selectedVariant?.color_name || 'Default'}
+              {product.name} • {selectedVariant?.color_name || 'Default'} • Size: {selectedSize}
             </div>
             <div
               style={{
@@ -751,10 +756,29 @@ export default function LensSelectorDrawer({
           {/* ================= STEP 2: CHOOSE LENS PACKAGE ================= */}
           {step === 2 && (
             <>
+              {powerType === 'reading_power' && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    background: '#eff8f6',
+                    border: '1px solid #99f6e4',
+                    fontSize: 12.5,
+                    color: '#0e4d45',
+                    fontWeight: 600,
+                  }}
+                >
+                  Add Power / Reading Power (+): No Addition — No extra charge applied for reading power (+) additions. Choose your lens below:
+                </div>
+              )}
               {visiblePackages.map((pkg) => {
                 const isSelected = selectedPackageId === pkg.id;
                 const combinedTotal = Number((framePrice + Number(pkg.addonPriceCad || 0)).toFixed(2));
-                const showRibbon = pkg.badge === 'MOST POPULAR' || pkg.badge === 'INDOOR → OUTDOOR';
+                const showRibbon =
+                  pkg.badge === 'FREE INCLUDED' ||
+                  pkg.badge === 'MOST POPULAR' ||
+                  pkg.badge === 'INDOOR → OUTDOOR' ||
+                  pkg.badge === 'FLAGSHIP';
 
                 return (
                   <button
@@ -769,7 +793,12 @@ export default function LensSelectorDrawer({
                           position: 'absolute',
                           top: 8,
                           left: 0,
-                          background: pkg.badge === 'MOST POPULAR' ? '#0ea5e9' : 'var(--accent)',
+                          background:
+                            pkg.badge === 'FREE INCLUDED'
+                              ? '#059669'
+                              : pkg.badge === 'MOST POPULAR'
+                              ? '#0ea5e9'
+                              : 'var(--accent)',
                           color: '#ffffff',
                           fontSize: 10,
                           fontWeight: 700,
@@ -780,7 +809,13 @@ export default function LensSelectorDrawer({
                           zIndex: 2,
                         }}
                       >
-                        {pkg.badge === 'MOST POPULAR' ? 'Screen Friendly' : 'Transitions Adaptive'}
+                        {pkg.badge === 'FREE INCLUDED'
+                          ? 'Free Included'
+                          : pkg.badge === 'MOST POPULAR'
+                          ? 'Popular Choice'
+                          : pkg.badge === 'FLAGSHIP'
+                          ? 'Flagship Optics'
+                          : 'Photochromatic'}
                       </div>
                     )}
 
@@ -890,16 +925,13 @@ export default function LensSelectorDrawer({
 
                     <div className="ld-pkg-bottom">
                       <span style={{ color: '#475569', fontWeight: 500 }}>
-                        Frame + Lens{' '}
-                        <span style={{ color: '#94a3b8', fontSize: 11 }}>
-                          (+{formatCAD(pkg.addonPriceCad)})
-                        </span>
+                        Add-On Rate:{' '}
+                        <strong style={{ color: pkg.addonPriceCad === 0 ? '#059669' : '#0f172a', fontSize: 12 }}>
+                          {pkg.addonPriceCad === 0 ? 'Free (0 CAD)' : `+${formatCAD(pkg.addonPriceCad)}`}
+                        </strong>
                       </span>
                       <span style={{ fontWeight: 700, color: '#0f172a', fontSize: 13 }}>
-                        {formatCAD(combinedTotal)}{' '}
-                        <span style={{ color: 'var(--accent)', fontWeight: 600, fontSize: 11 }}>
-                          | UV400 Included
-                        </span>
+                        Total {formatCAD(combinedTotal)}
                       </span>
                     </div>
                   </button>

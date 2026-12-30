@@ -47,7 +47,7 @@ export async function hydrateCart(db, cartId) {
   const [rawItems, settingsRows] = await Promise.all([
     db.all(
       `SELECT ci.*,
-              p.name AS product_name, p.slug AS product_slug, p.sku AS product_sku, p.product_code, p.model_no, p.measurement_code, p.material, p.product_type,
+              p.name AS product_name, p.slug AS product_slug, p.sku AS product_sku, p.product_code, p.model_no, p.measurement_code, p.material, p.product_type, p.price_tier, p.default_size,
               (SELECT image_url FROM product_images pi WHERE pi.product_id = p.id ORDER BY pi.is_primary DESC, pi.sort_order ASC LIMIT 1) AS product_image,
               pv.color_name AS variant_name, pv.color_hex AS variant_hex,
               lt.name AS lens_type_name, lt.code AS lens_type_code,
@@ -83,14 +83,58 @@ export async function hydrateCart(db, cartId) {
   });
 
   const subtotal = Number(items.reduce((sum, i) => sum + i.line_total_cad, 0).toFixed(2));
+
+  // Multi-Frame Purchase Discounts (PDF Section 3):
+  // - Luxury frame purchased -> 60% off an additional Standard or Premium frame
+  // - Premium frame purchased -> 40% off an additional Standard or Premium frame
+  // - Standard frame purchased -> 30% off up to two additional Standard frames
+  const frameUnits = [];
+  for (const it of items) {
+    if (!it.product_id || Number(it.unit_frame_price_cad || 0) <= 0) continue;
+    const tier = String(it.price_tier || 'Standard');
+    for (let q = 0; q < it.quantity; q++) {
+      frameUnits.push({ tier, price: Number(it.unit_frame_price_cad || 0) });
+    }
+  }
+
+  let discountCad = 0;
+  let discountLabel = '';
+  if (frameUnits.length >= 2) {
+    const hasLuxury = frameUnits.some((u) => u.tier === 'Luxury');
+    const hasPremium = frameUnits.some((u) => u.tier === 'Premium');
+    const standardUnits = frameUnits.filter((u) => u.tier === 'Standard').sort((a, b) => a.price - b.price);
+    const stdOrPremUnits = frameUnits
+      .filter((u) => u.tier === 'Standard' || u.tier === 'Premium')
+      .sort((a, b) => b.price - a.price);
+
+    if (hasLuxury && stdOrPremUnits.length >= 1) {
+      discountCad = Number((stdOrPremUnits[0].price * 0.6).toFixed(2));
+      discountLabel = 'Multi-Frame Luxury Offer (60% Off Additional Standard/Premium Frame)';
+    } else if (hasPremium && stdOrPremUnits.length >= 2) {
+      // One Premium qualifies, the next Standard or Premium frame gets 40% off
+      const remaining = [...stdOrPremUnits];
+      const premIdx = remaining.findIndex((u) => u.tier === 'Premium');
+      if (premIdx >= 0) remaining.splice(premIdx, 1);
+      if (remaining.length >= 1) {
+        discountCad = Number((remaining[0].price * 0.4).toFixed(2));
+        discountLabel = 'Multi-Frame Premium Offer (40% Off Additional Standard/Premium Frame)';
+      }
+    } else if (standardUnits.length >= 2) {
+      const extraStd = standardUnits.slice(0, Math.min(2, standardUnits.length - 1));
+      discountCad = Number(extraStd.reduce((sum, u) => sum + u.price * 0.3, 0).toFixed(2));
+      discountLabel = `Multi-Frame Standard Offer (30% Off ${extraStd.length} Additional Standard Frame${extraStd.length > 1 ? 's' : ''})`;
+    }
+  }
+
+  const netSubtotal = Math.max(0, Number((subtotal - discountCad).toFixed(2)));
   const s = Object.fromEntries(settingsRows.map((r) => [r.setting_key, Number(r.setting_value)]));
   const freeThreshold = s.free_shipping_threshold_cad ?? 120;
   const standardShipping = s.standard_shipping_cad ?? 12;
   const taxRate = (s.tax_rate_percent ?? 13) / 100;
 
-  const shipping = subtotal === 0 ? 0 : subtotal >= freeThreshold ? 0 : standardShipping;
-  const estimatedTax = Number(((subtotal + shipping) * taxRate).toFixed(2));
-  const total = Number((subtotal + shipping + estimatedTax).toFixed(2));
+  const shipping = netSubtotal === 0 ? 0 : netSubtotal >= freeThreshold ? 0 : standardShipping;
+  const estimatedTax = Number(((netSubtotal + shipping) * taxRate).toFixed(2));
+  const total = Number((netSubtotal + shipping + estimatedTax).toFixed(2));
   const itemCount = items.reduce((sum, i) => sum + i.quantity, 0);
 
   return {
@@ -98,6 +142,8 @@ export async function hydrateCart(db, cartId) {
     items,
     itemCount,
     subtotal_cad: subtotal,
+    discount_cad: discountCad,
+    discount_label: discountLabel,
     shipping_cad: shipping,
     free_shipping_threshold_cad: freeThreshold,
     tax_cad: estimatedTax,
@@ -192,8 +238,9 @@ router.post(
     }
 
     if (d.item_type === 'product' && !d.lens_type_id && !d.prescription_id) {
-      const existing = await db.get(
-        `SELECT id, quantity FROM cart_items
+      const requestedSize = d.configuration?.frameSize || '';
+      const candidates = await db.all(
+        `SELECT id, quantity, configuration_json FROM cart_items
          WHERE cart_id = ? AND item_type = 'product' AND product_id = ?
            AND (variant_id IS ? OR variant_id = ?) AND lens_type_id IS NULL`,
         cart.id,
@@ -201,6 +248,13 @@ router.post(
         d.variant_id ?? null,
         d.variant_id ?? null
       );
+      const existing = candidates.find((c) => {
+        try {
+          return (JSON.parse(c.configuration_json || '{}').frameSize || '') === requestedSize;
+        } catch {
+          return !requestedSize;
+        }
+      });
       if (existing) {
         await db.run(
           "UPDATE cart_items SET quantity = ?, updated_at = datetime('now') WHERE id = ?",

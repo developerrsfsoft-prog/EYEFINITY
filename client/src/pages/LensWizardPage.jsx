@@ -47,7 +47,7 @@ export default function LensWizardPage() {
   const [existingFrameNote, setExistingFrameNote] = useState({ brand: '', model: '', material: 'acetate' });
 
   const [selectedLensCode, setSelectedLensCode] = useState(
-    searchParams.get('vision') || 'single-vision'
+    searchParams.get('vision') || 'sv-anti-glare-premium'
   );
   const [selectedCoatings, setSelectedCoatings] = useState(() => {
     const initial = ['anti-reflective', 'scratch-resistant', 'uv400'];

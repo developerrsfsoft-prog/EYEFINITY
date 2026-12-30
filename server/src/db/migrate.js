@@ -504,6 +504,21 @@ const migrations = [
       UPDATE products SET model_no = sku WHERE COALESCE(model_no, '') = '';
     `,
   },
+  {
+    id: '007_sizes_tiers_and_variant_visibility',
+    sql: `
+      ALTER TABLE products ADD COLUMN price_tier TEXT NOT NULL DEFAULT 'Standard';
+      ALTER TABLE products ADD COLUMN gender_group TEXT NOT NULL DEFAULT 'men';
+      ALTER TABLE products ADD COLUMN default_size TEXT NOT NULL DEFAULT 'Medium';
+      ALTER TABLE products ADD COLUMN available_sizes_json TEXT NOT NULL DEFAULT '["Small","Medium","Large"]';
+      ALTER TABLE product_variants ADD COLUMN is_visible INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE lens_types ADD COLUMN category_group TEXT NOT NULL DEFAULT 'single_vision';
+      ALTER TABLE orders ADD COLUMN discount_cad REAL NOT NULL DEFAULT 0;
+      ALTER TABLE orders ADD COLUMN discount_label TEXT DEFAULT '';
+      CREATE INDEX IF NOT EXISTS idx_products_tier ON products(price_tier);
+      CREATE INDEX IF NOT EXISTS idx_products_gender ON products(gender_group);
+    `,
+  },
 ];
 
 export async function runMigrations() {

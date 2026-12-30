@@ -11,7 +11,22 @@ function setPublicCache(res) {
   res.set('Vercel-CDN-Cache-Control', 'public, s-maxage=120, stale-while-revalidate=600');
 }
 
-export async function hydrateProducts(db, rows) {
+const VALID_FRAME_SIZES = ['Small', 'Medium', 'Large', 'XL'];
+
+export function parseAvailableSizes(raw, fallbackDefault = 'Medium') {
+  try {
+    const parsed = Array.isArray(raw) ? raw : JSON.parse(raw || '[]');
+    const clean = parsed.filter((s) => VALID_FRAME_SIZES.includes(s));
+    if (clean.length > 0) return clean;
+  } catch {
+    // fall back below
+  }
+  return ['Small', 'Medium', 'Large'].includes(fallbackDefault)
+    ? ['Small', 'Medium', 'Large']
+    : ['Small', 'Medium', 'Large', 'XL'];
+}
+
+export async function hydrateProducts(db, rows, { includeHiddenVariants = false } = {}) {
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
   const placeholders = ids.map(() => '?').join(',');
@@ -34,16 +49,29 @@ export async function hydrateProducts(db, rows) {
   }
   const varMap = new Map();
   for (const v of variants) {
+    const normalized = {
+      ...v,
+      is_visible: v.is_visible === undefined || v.is_visible === null ? 1 : Number(v.is_visible),
+    };
+    if (!includeHiddenVariants && normalized.is_visible === 0) continue;
     if (!varMap.has(v.product_id)) varMap.set(v.product_id, []);
-    varMap.get(v.product_id).push(v);
+    varMap.get(v.product_id).push(normalized);
   }
 
-  return rows.map((r) => ({
-    ...r,
-    images: imgMap.get(r.id) || [],
-    primary_image: (imgMap.get(r.id) || [])[0]?.image_url || '/assets/images/frame-rowan.jpg',
-    variants: varMap.get(r.id) || [],
-  }));
+  return rows.map((r) => {
+    const defaultSize = r.default_size || r.fit_category || 'Medium';
+    const availableSizes = parseAvailableSizes(r.available_sizes_json, defaultSize);
+    return {
+      ...r,
+      price_tier: r.price_tier || 'Standard',
+      gender_group: r.gender_group || 'men',
+      default_size: defaultSize,
+      available_sizes: availableSizes,
+      images: imgMap.get(r.id) || [],
+      primary_image: (imgMap.get(r.id) || [])[0]?.image_url || '/assets/images/frame-rowan.jpg',
+      variants: varMap.get(r.id) || [],
+    };
+  });
 }
 
 router.get(
@@ -51,11 +79,29 @@ router.get(
   asyncHandler(async (_req, res) => {
     const db = getDb();
     const categories = await db.all(
-      `SELECT c.*, COUNT(p.id) AS product_count
+      `SELECT c.*,
+              CASE
+                WHEN c.slug = 'mens-eyeglasses' THEN (
+                  SELECT COUNT(*) FROM products p
+                  JOIN categories c2 ON c2.id = p.category_id
+                  WHERE p.is_visible = 1 AND (c2.slug = 'mens-eyeglasses' OR p.gender_group = 'unisex')
+                )
+                WHEN c.slug = 'womens-eyeglasses' THEN (
+                  SELECT COUNT(*) FROM products p
+                  JOIN categories c2 ON c2.id = p.category_id
+                  WHERE p.is_visible = 1 AND (c2.slug = 'womens-eyeglasses' OR p.gender_group = 'unisex')
+                )
+                WHEN c.slug = 'luxury-eyeglasses' THEN (
+                  SELECT COUNT(*) FROM products p
+                  WHERE p.is_visible = 1 AND LOWER(p.price_tier) = 'luxury'
+                )
+                ELSE (
+                  SELECT COUNT(*) FROM products p
+                  WHERE p.category_id = c.id AND p.is_visible = 1
+                )
+              END AS product_count
        FROM categories c
-       LEFT JOIN products p ON p.category_id = c.id AND p.is_visible = 1
        WHERE c.is_active = 1
-       GROUP BY c.id
        ORDER BY c.sort_order ASC`
     );
     setPublicCache(res);
@@ -108,6 +154,8 @@ router.get(
     const {
       search = '',
       category = '',
+      tier = '',
+      size = '',
       shape = '',
       type = '',
       material = '',
@@ -123,15 +171,34 @@ router.get(
 
     if (search) {
       where.push(
-        '(p.name LIKE ? OR p.subtitle LIKE ? OR p.description LIKE ? OR p.material LIKE ? OR p.measurement_code LIKE ? OR fs.name LIKE ? OR p.sku LIKE ? OR p.product_code LIKE ? OR p.model_no LIKE ? OR CAST(p.id AS TEXT) = ?)'
+        '(p.name LIKE ? OR p.subtitle LIKE ? OR p.description LIKE ? OR p.material LIKE ? OR p.measurement_code LIKE ? OR fs.name LIKE ? OR p.sku LIKE ? OR p.product_code LIKE ? OR p.model_no LIKE ? OR p.price_tier LIKE ? OR CAST(p.id AS TEXT) = ?)'
       );
       const raw = String(search).trim();
       const like = `%${raw}%`;
-      params.push(like, like, like, like, like, like, like, like, like, raw);
+      params.push(like, like, like, like, like, like, like, like, like, like, raw);
     }
     if (category) {
-      where.push('c.slug = ?');
-      params.push(String(category));
+      const catSlug = String(category);
+      if (catSlug === 'mens-eyeglasses') {
+        where.push("(c.slug = 'mens-eyeglasses' OR p.gender_group = 'unisex')");
+      } else if (catSlug === 'womens-eyeglasses') {
+        where.push("(c.slug = 'womens-eyeglasses' OR p.gender_group = 'unisex')");
+      } else if (catSlug === 'kids-eyeglasses') {
+        where.push("(c.slug = 'kids-eyeglasses' OR p.gender_group = 'kids')");
+      } else if (catSlug === 'luxury-eyeglasses') {
+        where.push("(c.slug = 'luxury-eyeglasses' OR LOWER(p.price_tier) = 'luxury')");
+      } else {
+        where.push('c.slug = ?');
+        params.push(catSlug);
+      }
+    }
+    if (tier) {
+      where.push('LOWER(p.price_tier) = LOWER(?)');
+      params.push(String(tier).trim());
+    }
+    if (size) {
+      where.push('(LOWER(p.default_size) = LOWER(?) OR p.available_sizes_json LIKE ?)');
+      params.push(String(size).trim(), `%"${String(size).trim()}"%`);
     }
     if (shape) {
       where.push('fs.slug = ?');
@@ -238,11 +305,29 @@ router.get(
     ] = await Promise.all([
       db.all('SELECT * FROM homepage_sections WHERE is_visible = 1 ORDER BY sort_order ASC'),
       db.all(
-        `SELECT c.*, COUNT(p.id) AS product_count
+        `SELECT c.*,
+                CASE
+                  WHEN c.slug = 'mens-eyeglasses' THEN (
+                    SELECT COUNT(*) FROM products p
+                    JOIN categories c2 ON c2.id = p.category_id
+                    WHERE p.is_visible = 1 AND (c2.slug = 'mens-eyeglasses' OR p.gender_group = 'unisex')
+                  )
+                  WHEN c.slug = 'womens-eyeglasses' THEN (
+                    SELECT COUNT(*) FROM products p
+                    JOIN categories c2 ON c2.id = p.category_id
+                    WHERE p.is_visible = 1 AND (c2.slug = 'womens-eyeglasses' OR p.gender_group = 'unisex')
+                  )
+                  WHEN c.slug = 'luxury-eyeglasses' THEN (
+                    SELECT COUNT(*) FROM products p
+                    WHERE p.is_visible = 1 AND LOWER(p.price_tier) = 'luxury'
+                  )
+                  ELSE (
+                    SELECT COUNT(*) FROM products p
+                    WHERE p.category_id = c.id AND p.is_visible = 1
+                  )
+                END AS product_count
          FROM categories c
-         LEFT JOIN products p ON p.category_id = c.id AND p.is_visible = 1
          WHERE c.is_active = 1
-         GROUP BY c.id
          ORDER BY c.sort_order ASC`
       ),
       db.all(
@@ -258,7 +343,7 @@ router.get(
          FROM products p
          JOIN categories c ON c.id = p.category_id
          LEFT JOIN frame_shapes fs ON fs.id = p.frame_shape_id
-         WHERE p.is_visible = 1 AND p.product_type = 'eyeglasses' AND c.slug != 'luxury-eyeglasses'
+         WHERE p.is_visible = 1 AND p.product_type = 'eyeglasses' AND LOWER(p.price_tier) != 'luxury'
          ORDER BY p.is_featured DESC, p.sort_order ASC
          LIMIT 8`
       ),
@@ -268,7 +353,7 @@ router.get(
          FROM products p
          JOIN categories c ON c.id = p.category_id
          LEFT JOIN frame_shapes fs ON fs.id = p.frame_shape_id
-         WHERE p.is_visible = 1 AND p.product_type = 'eyeglasses' AND c.slug = 'luxury-eyeglasses'
+         WHERE p.is_visible = 1 AND p.product_type = 'eyeglasses' AND LOWER(p.price_tier) = 'luxury'
          ORDER BY p.is_featured DESC, p.sort_order ASC
          LIMIT 4`
       ),

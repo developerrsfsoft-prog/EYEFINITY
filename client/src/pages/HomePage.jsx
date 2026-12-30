@@ -90,7 +90,7 @@ export default function HomePage() {
     <>
       <SeoHead
         title="Canadian Optical Atelier — Men's, Women's, Kids' & Luxury Eyeglasses"
-        description="See yourself differently with EYEFINITY. Shop 72+ prescription eyeglasses across Men's, Women's, Kids', and Luxury collections with real-time 1-to-1 Virtual Try-On."
+        description="See yourself differently with EYEFINITY. Shop 60 official prescription eyeglasses across Men's, Women's, Kids', and Luxury tiers (Standard C$ 139, Premium C$ 215, Luxury C$ 269–369, Kids C$ 129) with live Virtual Try-On."
         canonicalPath="/"
         jsonLd={jsonLd}
       />
@@ -171,7 +171,7 @@ export default function HomePage() {
               <h2 className="h-section">{curatedSec.title || 'FIND YOUR FRAME.'}</h2>
             </div>
             <Link to="/eyeglasses" className="text-link">
-              View All 72 Eyeglasses <ArrowRight size={14} />
+              View All 60 Eyeglasses <ArrowRight size={14} />
             </Link>
           </div>
 

@@ -62,7 +62,9 @@ export function CartPage() {
                           </h3>
                           {item.variant_name && (
                             <div className="mono-spec">
-                              Finish: {item.variant_name} {item.measurement_code ? `• ${item.measurement_code}` : ''}
+                              Finish: {item.variant_name}
+                              {item.configuration?.frameSize ? ` • Size: ${item.configuration.frameSize}` : ''}
+                              {item.measurement_code ? ` • ${item.measurement_code}` : ''}
                             </div>
                           )}
                         </div>
@@ -137,6 +139,12 @@ export function CartPage() {
                     <span>Subtotal</span>
                     <strong>{formatCAD(cart.subtotal_cad)}</strong>
                   </div>
+                  {Number(cart.discount_cad || 0) > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', color: '#0e6251', fontWeight: 600 }}>
+                      <span>{cart.discount_label || 'Multi-Frame Discount'}</span>
+                      <span>−{formatCAD(cart.discount_cad)}</span>
+                    </div>
+                  )}
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span>Shipping</span>
                     <strong>{cart.shipping_cad === 0 ? 'Complimentary' : formatCAD(cart.shipping_cad)}</strong>
@@ -597,6 +605,12 @@ export function CheckoutPage() {
                     <span>Subtotal</span>
                     <strong>{formatCAD(cart.subtotal_cad)}</strong>
                   </div>
+                  {Number(cart.discount_cad || 0) > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', color: '#0e6251', fontWeight: 600 }}>
+                      <span>{cart.discount_label || 'Multi-Frame Discount'}</span>
+                      <span>−{formatCAD(cart.discount_cad)}</span>
+                    </div>
+                  )}
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span>Shipping</span>
                     <strong>{cart.shipping_cad === 0 ? 'Complimentary' : formatCAD(cart.shipping_cad)}</strong>

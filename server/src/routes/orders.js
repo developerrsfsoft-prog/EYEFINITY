@@ -112,10 +112,10 @@ router.post(
       const orderInfo = await tx.run(
         `INSERT INTO orders (
           order_number, user_id, customer_email, customer_name, customer_phone,
-          shipping_address_json, subtotal_cad, shipping_cad, tax_cad, cod_fee_cad, total_cad,
+          shipping_address_json, subtotal_cad, discount_cad, discount_label, shipping_cad, tax_cad, cod_fee_cad, total_cad,
           currency, order_status, payment_method, payment_status, payment_provider, prescription_status,
           customer_notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CAD', ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CAD', ?, ?, ?, ?, ?, ?)`,
         orderNumber,
         req.user?.id || null,
         d.customer_email.toLowerCase(),
@@ -123,6 +123,8 @@ router.post(
         sanitizeText(d.customer_phone, 40),
         JSON.stringify(d.shipping_address),
         hydrated.subtotal_cad,
+        Number(hydrated.discount_cad || 0),
+        hydrated.discount_label || '',
         hydrated.shipping_cad,
         hydrated.tax_cad,
         codFee,

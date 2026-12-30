@@ -9,25 +9,32 @@ import { FrameShapeIcon } from '../components/ShapeIcons';
 const CATEGORY_COPY = {
   'mens-eyeglasses': {
     title: "Men's Eyeglasses",
-    eyebrow: "MEN'S OPTICAL COLLECTION",
-    lead: 'Sharp rectangular, wayfarer, browline, aviator, and titanium frames — from everyday bestsellers under C$ 59 to studio signatures.',
+    eyebrow: "MEN'S OPTICAL COLLECTION • INCLUDES UNISEX",
+    lead: 'Organized by official CAD tier: Standard (C$ 139), Premium (C$ 215), and Luxury (C$ 269–369) — plus 10% off your first order.',
   },
   'womens-eyeglasses': {
     title: "Women's Eyeglasses",
-    eyebrow: "WOMEN'S OPTICAL COLLECTION",
-    lead: 'Sculpted cat-eyes, featherlight wire rounds, geometric hexagons, and tailored bio-acetate frames crafted for effortless clarity.',
+    eyebrow: "WOMEN'S OPTICAL COLLECTION • INCLUDES UNISEX",
+    lead: 'Organized by official CAD tier: Standard (C$ 139), Premium (C$ 215), and Luxury (C$ 269–369) — with live Virtual Try-On on every frame.',
   },
   'kids-eyeglasses': {
     title: "Kids' Eyeglasses",
-    eyebrow: "JUNIOR & KIDS' COLLECTION",
-    lead: 'Impact-resistant, bendable TR90 optical frames sized for ages 5–14 with vibrant colours and all-day classroom comfort.',
+    eyebrow: "JUNIOR & KIDS' COLLECTION • ALL C$ 129 CAD",
+    lead: 'Impact-resistant, flexible optical frames sized for ages 5–12 — all Kids frames priced at C$ 129 CAD with 10% off first orders.',
   },
   'luxury-eyeglasses': {
     title: 'Luxury Eyeglasses',
-    eyebrow: 'LUXURY ATELIER COLLECTION',
-    lead: 'Flagship Japanese pure titanium, 18K-tone rimless, and 8mm hand-polished bio-acetate designer optical silhouettes.',
+    eyebrow: 'LUXURY ATELIER COLLECTION • C$ 269–369 CAD',
+    lead: 'Flagship Fossil, John Jacobs, and Le Petit Lunetier luxury optical editions — buy a Luxury frame and get an extra Standard or Premium frame at 60% Off.',
   },
 };
+
+const TIER_TABS = [
+  { key: '', label: 'All Tiers', price: '' },
+  { key: 'Standard', label: 'Standard', price: 'C$ 139' },
+  { key: 'Premium', label: 'Premium', price: 'C$ 215' },
+  { key: 'Luxury', label: 'Luxury', price: 'C$ 269–369' },
+];
 
 export default function CatalogPage({
   presetType = 'eyeglasses',
@@ -38,6 +45,7 @@ export default function CatalogPage({
   const search = searchParams.get('search') || '';
   const shape = searchParams.get('shape') || '';
   const category = searchParams.get('category') || '';
+  const tier = searchParams.get('tier') || '';
   const material = searchParams.get('material') || '';
   const sort = searchParams.get('sort') || 'featured';
   const minPrice = searchParams.get('minPrice') || '';
@@ -49,6 +57,7 @@ export default function CatalogPage({
     if (search) params.set('search', search);
     if (shape) params.set('shape', shape);
     if (category) params.set('category', category);
+    if (tier) params.set('tier', tier);
     if (material) params.set('material', material);
     if (minPrice) params.set('minPrice', minPrice);
     if (maxPrice) params.set('maxPrice', maxPrice);
@@ -112,7 +121,7 @@ export default function CatalogPage({
     return () => {
       cancelled = true;
     };
-  }, [presetType, search, shape, category, material, minPrice, maxPrice, sort]);
+  }, [presetType, search, shape, category, tier, material, minPrice, maxPrice, sort]);
 
   const updateFilter = (key, value) => {
     const next = new URLSearchParams(searchParams);
@@ -147,8 +156,8 @@ export default function CatalogPage({
     lead: "Explore EYEFINITY's complete optical collection across Men's, Women's, Kids', and Luxury frames — every pair features 1-to-1 live Virtual Try-On and custom prescription lenses.",
   };
 
-  const hasFilters = Boolean(search || shape || category || material || minPrice || maxPrice);
-  const totalCatalogCount = categories.reduce((sum, c) => sum + Number(c.product_count || 0), 0);
+  const hasFilters = Boolean(search || shape || category || tier || material || minPrice || maxPrice);
+  const totalCatalogCount = 60;
 
   return (
     <>
@@ -166,24 +175,84 @@ export default function CatalogPage({
 
           {/* Primary Eyeglasses Category Tabs: All / Men's / Women's / Kids' / Luxury */}
           {categories.length > 0 && (
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
               <button
                 type="button"
-                onClick={() => updateFilter('category', '')}
+                onClick={() => {
+                  const next = new URLSearchParams(searchParams);
+                  next.delete('category');
+                  next.delete('tier');
+                  setSearchParams(next);
+                }}
                 className={`btn btn-sm ${!category ? 'btn-primary' : 'btn-outline'}`}
               >
-                All Eyeglasses {totalCatalogCount ? `(${totalCatalogCount})` : ''}
+                All Eyeglasses ({totalCatalogCount})
               </button>
               {categories.map((c) => (
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => updateFilter('category', category === c.slug ? '' : c.slug)}
+                  onClick={() => {
+                    const next = new URLSearchParams(searchParams);
+                    if (category === c.slug) next.delete('category');
+                    else next.set('category', c.slug);
+                    if (c.slug === 'kids-eyeglasses' || c.slug === 'luxury-eyeglasses') next.delete('tier');
+                    setSearchParams(next);
+                  }}
                   className={`btn btn-sm ${category === c.slug ? 'btn-primary' : 'btn-outline'}`}
                 >
                   {c.name.replace(' Eyeglasses', '')} ({c.product_count || 0})
                 </button>
               ))}
+            </div>
+          )}
+
+          {/* Price Tier Sub-Sections (Standard C$ 139 / Premium C$ 215 / Luxury C$ 269–369) */}
+          {category !== 'kids-eyeglasses' && category !== 'luxury-eyeglasses' && (
+            <div
+              style={{
+                display: 'flex',
+                gap: 8,
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                marginBottom: 14,
+                padding: '10px 12px',
+                background: '#fff',
+                border: '1px solid var(--border)',
+                borderRadius: 8,
+              }}
+            >
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  letterSpacing: '0.1em',
+                  textTransform: 'uppercase',
+                  color: 'var(--ink-muted)',
+                  marginRight: 4,
+                }}
+              >
+                Price Tier:
+              </span>
+              {TIER_TABS.map((t) => {
+                const active = tier.toLowerCase() === t.key.toLowerCase();
+                return (
+                  <button
+                    key={t.key || 'all'}
+                    type="button"
+                    onClick={() => updateFilter('tier', active ? '' : t.key)}
+                    className={`btn btn-sm ${active ? 'btn-accent' : 'btn-outline'}`}
+                    style={{ gap: 6 }}
+                  >
+                    <span>{t.label}</span>
+                    {t.price && (
+                      <span style={{ opacity: active ? 0.9 : 0.7, fontSize: 11 }}>
+                        ({t.price})
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -275,14 +344,15 @@ export default function CatalogPage({
               <select
                 className="select"
                 style={{ width: 'auto', minHeight: 40, fontSize: 13 }}
-                value={priceTierValue}
-                onChange={(e) => updatePriceTier(e.target.value)}
-                aria-label="Filter by price range"
+                value={tier}
+                onChange={(e) => updateFilter('tier', e.target.value)}
+                aria-label="Filter by pricing tier"
               >
-                <option value="">Any Price (CAD)</option>
-                <option value="0-59">C$ 0 – C$ 59</option>
-                <option value="60-149">C$ 60 – C$ 149</option>
-                <option value="150+">Luxury (C$ 150+)</option>
+                <option value="">All Price Tiers (CAD)</option>
+                <option value="Kids">Kids — C$ 129</option>
+                <option value="Standard">Standard — C$ 139</option>
+                <option value="Premium">Premium — C$ 215</option>
+                <option value="Luxury">Luxury — C$ 269–369</option>
               </select>
 
               {hasFilters && (

@@ -361,38 +361,159 @@ export function ProductDetailModal({
             </div>
           </div>
 
-          {/* Color Swatches */}
-          <div>
-            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 6 }}>
-              COLOR VARIANTS ({(product.variants || []).length})
+          {/* Interactive Frame Size Radio + Show/Hide Sizes + Show/Hide Color Swatches */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 6 }}>
+                PRIMARY FRAME SIZE &amp; VISIBLE SIZES (SMALL / MEDIUM / LARGE / XL)
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                {['Small', 'Medium', 'Large'].map((sz) => {
+                  const isPrimary = (product.default_size || product.fit_category || 'Medium') === sz;
+                  return (
+                    <label
+                      key={sz}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        border: `1.5px solid ${isPrimary ? 'var(--accent)' : 'var(--border)'}`,
+                        background: isPrimary ? '#ecfdf5' : '#fff',
+                        fontSize: 12,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name={`modal_primary_size_${product.id}`}
+                        checked={isPrimary}
+                        disabled={busy}
+                        onChange={async () => {
+                          setBusy(true);
+                          try {
+                            const curr = Array.isArray(product.available_sizes) ? product.available_sizes : ['Small', 'Medium', 'Large'];
+                            const nextAvail = curr.includes(sz) ? curr : [...curr, sz];
+                            await apiRequest(`/api/admin/products/${product.id}/options`, {
+                              method: 'PATCH',
+                              body: { default_size: sz, available_sizes: nextAvail },
+                            });
+                            notify?.(`Primary size updated to ${sz}.`);
+                            await onReload?.();
+                          } catch (err) {
+                            notify?.(err.message);
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      />
+                      <strong>{sz}</strong>
+                    </label>
+                  );
+                })}
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {['Small', 'Medium', 'Large', 'XL'].map((sz) => {
+                  const curr = Array.isArray(product.available_sizes) ? product.available_sizes : ['Small', 'Medium', 'Large'];
+                  const shown = curr.includes(sz);
+                  return (
+                    <button
+                      key={sz}
+                      type="button"
+                      disabled={busy || (shown && curr.length <= 1)}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const next = shown ? curr.filter((s) => s !== sz) : [...curr, sz];
+                          await apiRequest(`/api/admin/products/${product.id}/options`, {
+                            method: 'PATCH',
+                            body: { available_sizes: next },
+                          });
+                          notify?.(`Size ${sz} ${shown ? 'hidden' : 'shown'}.`);
+                          await onReload?.();
+                        } catch (err) {
+                          notify?.(err.message);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      style={{
+                        padding: '3px 9px',
+                        borderRadius: 999,
+                        border: `1px solid ${shown ? 'var(--accent)' : '#cbd5e1'}`,
+                        background: shown ? '#eff8f6' : '#f1f5f9',
+                        color: shown ? '#0e4d45' : '#64748b',
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {sz}: {shown ? 'Shown' : 'Hidden'}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {(product.variants || []).map((v) => (
-                <span
-                  key={v.id}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    padding: '4px 10px',
-                    borderRadius: 999,
-                    border: '1px solid var(--border)',
-                    background: '#fff',
-                    fontSize: 12,
-                  }}
-                >
-                  <span
-                    style={{
-                      width: 11,
-                      height: 11,
-                      borderRadius: '50%',
-                      background: v.color_hex,
-                      border: '1px solid rgba(0,0,0,0.18)',
-                    }}
-                  />
-                  {v.color_name}
-                </span>
-              ))}
+
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 6 }}>
+                COLOR VARIANTS — CLICK TO SHOW / HIDE ({(product.variants || []).filter((v) => v.is_visible !== 0).length}/{(product.variants || []).length} VISIBLE)
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {(product.variants || []).map((v) => {
+                  const shown = v.is_visible !== 0;
+                  const visibleCount = (product.variants || []).filter((item) => item.is_visible !== 0).length;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      disabled={busy || (shown && visibleCount <= 1)}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await apiRequest(`/api/admin/products/${product.id}/options`, {
+                            method: 'PATCH',
+                            body: { variant_visibility: [{ id: v.id, is_visible: !shown }] },
+                          });
+                          notify?.(`Color ${v.color_name} ${shown ? 'hidden' : 'shown'}.`);
+                          await onReload?.();
+                        } catch (err) {
+                          notify?.(err.message);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '4px 10px',
+                        borderRadius: 999,
+                        border: `1px solid ${shown ? 'var(--accent)' : '#cbd5e1'}`,
+                        background: shown ? '#fff' : '#f1f5f9',
+                        opacity: shown ? 1 : 0.65,
+                        fontSize: 12,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 11,
+                          height: 11,
+                          borderRadius: '50%',
+                          background: v.color_hex,
+                          border: '1px solid rgba(0,0,0,0.18)',
+                        }}
+                      />
+                      <span>{v.color_name}</span>
+                      <span style={{ fontSize: 10, color: shown ? 'var(--accent)' : '#64748b', fontWeight: 700 }}>
+                        {shown ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>

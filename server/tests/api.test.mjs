@@ -87,31 +87,53 @@ try {
   assert(Array.isArray(ard.json.entries) && ard.json.entries.length >= 3);
   const sitemap = await req('/sitemap.xml');
   assert.equal(sitemap.status, 200);
-  assert(sitemap.text.includes('/product/hooper-e-lock-200981'));
+  assert(sitemap.text.includes('/product/eyefinity-hustlr-classic-207671'));
   console.log('   OK: Health & SEO endpoints passed.');
 
-  console.log('3. Testing homepage, catalog, shape filters & search...');
+  console.log('3. Testing homepage, 60-product catalog, unisex Men+Women overlap, tiers & 15 PDF lenses...');
   const home = await req('/api/catalog/homepage');
   assert.equal(home.status, 200);
   assert(home.json.featuredOptical.length >= 4);
   assert.equal(home.json.categories.length, 4);
   assert.equal(home.json.shapes.length, 5);
-  assert.equal(home.json.lensTypes.length, 4);
+  assert.equal(home.json.lensTypes.length, 15);
+
+  const allProds = await req('/api/catalog/products');
+  assert.equal(allProds.status, 200);
+  assert.equal(allProds.json.products.length, 60);
+
+  // Verify Unisex product 241186 appears in BOTH Men's AND Women's Standard!
+  const menStd = await req('/api/catalog/products?category=mens-eyeglasses&tier=Standard');
+  assert.equal(menStd.status, 200);
+  assert(menStd.json.products.some((p) => p.product_code === '241186'));
+  assert(menStd.json.products.every((p) => p.price_cad === 139 && p.price_tier === 'Standard'));
+
+  const womenStd = await req('/api/catalog/products?category=womens-eyeglasses&tier=Standard');
+  assert.equal(womenStd.status, 200);
+  assert(womenStd.json.products.some((p) => p.product_code === '241186'));
+  assert(womenStd.json.products.every((p) => p.price_cad === 139 && p.price_tier === 'Standard'));
+
+  const kidsProds = await req('/api/catalog/products?category=kids-eyeglasses');
+  assert.equal(kidsProds.status, 200);
+  assert.equal(kidsProds.json.products.length, 10);
+  assert(kidsProds.json.products.every((p) => p.price_cad === 129));
 
   const rect = await req('/api/catalog/products?shape=rectangle');
   assert.equal(rect.status, 200);
   assert(rect.json.products.length >= 1);
   assert(rect.json.products.every((p) => p.shape_slug === 'rectangle'));
 
-  const detail = await req('/api/catalog/products/hooper-e-lock-200981');
+  // Verify First Product (207671)
+  const detail = await req('/api/catalog/products/eyefinity-hustlr-classic-207671');
   assert.equal(detail.status, 200);
-  assert.equal(detail.json.product.name, 'Hooper E-Lock');
-  assert.equal(detail.json.product.product_code, '200981');
-  assert.equal(detail.json.product.model_no, 'HP E14909S');
-  const byId = await req('/api/catalog/products?search=200981');
+  assert.equal(detail.json.product.product_code, '207671');
+  assert.equal(detail.json.product.price_cad, 139);
+  assert.equal(detail.json.product.price_tier, 'Standard');
+  assert.equal(detail.json.product.variants.length, 5);
+  const byId = await req('/api/catalog/products?search=207671');
   assert.equal(byId.status, 200);
-  assert(byId.json.products.some((p) => p.product_code === '200981'));
-  console.log('   OK: Catalog, filters, and product details passed.');
+  assert(byId.json.products.some((p) => p.product_code === '207671'));
+  console.log('   OK: Catalog, tiers, unisex overlap, PDF lenses & product details passed.');
 
   console.log('4. Testing customer registration, login, profile & address...');
   const testEmail = `qa_${Date.now()}@eyefinity-test.ca`;
@@ -445,6 +467,26 @@ try {
   assert.equal(updatedProd.status, 200);
   assert.equal(updatedProd.json.product.price_cad, 155);
   assert.equal(updatedProd.json.product.variants.length, 3);
+
+  // Test Admin Size Radio + Size Show/Hide (S/M/L/XL) + Color Show/Hide visibility toggle!
+  const hideColorId = updatedProd.json.product.variants[2].id;
+  const optPatch = await req(`/api/admin/products/${createdId}/options`, {
+    method: 'PATCH',
+    token: adminToken,
+    body: {
+      default_size: 'Large',
+      available_sizes: ['Medium', 'Large', 'XL'],
+      variant_visibility: [{ id: hideColorId, is_visible: false }],
+    },
+  });
+  assert.equal(optPatch.status, 200);
+  assert.equal(optPatch.json.product.default_size, 'Large');
+  assert.deepEqual(optPatch.json.product.available_sizes, ['Medium', 'Large', 'XL']);
+  // Verify public PDP sees only 2 visible colors and the exact 3 visible sizes
+  const pubCheck = await req(`/api/catalog/products/${updatedProd.json.product.slug}`);
+  assert.equal(pubCheck.status, 200);
+  assert.equal(pubCheck.json.product.variants.length, 2);
+  assert.deepEqual(pubCheck.json.product.available_sizes, ['Medium', 'Large', 'XL']);
 
   // Dynamic Homepage CMS & Store Settings & Order/Rx/LR Status Updates
   const origHero = home.json.sections.hero;

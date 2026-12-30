@@ -54,13 +54,17 @@ const EMPTY_PRODUCT = {
   subtitle: '',
   description: '',
   material: 'Italian Bio-Acetate',
-  price_cad: 59,
-  badge: 'NEW ARRIVAL',
+  price_cad: 139,
+  price_tier: 'Standard',
+  gender_group: 'men',
+  badge: 'STANDARD',
   lens_width_mm: 52,
   bridge_width_mm: 18,
   temple_length_mm: 142,
   frame_width_mm: 138,
   fit_category: 'Medium',
+  default_size: 'Medium',
+  available_sizes: ['Small', 'Medium', 'Large'],
   is_featured: false,
   is_visible: true,
   is_placeholder: false,
@@ -72,10 +76,20 @@ const EMPTY_PRODUCT = {
   low_stock_threshold: 5,
   primary_image_url: '/assets/tryon/front-rectangle.jpg',
   variants: [
-    { color_name: 'Matte Onyx', color_hex: '#191C1F', sku_suffix: 'BLK', is_default: true },
-    { color_name: 'Warm Tortoise', color_hex: '#5C3A21', sku_suffix: 'TOR', is_default: false },
+    { color_name: 'Matte Black', color_hex: '#1A1A1A', sku_suffix: 'BLK', is_default: true, is_visible: true },
+    { color_name: 'Midnight Navy', color_hex: '#1E2E4A', sku_suffix: 'NVY', is_default: false, is_visible: true },
+    { color_name: 'Havana Tortoise', color_hex: '#6E4224', sku_suffix: 'TOR', is_default: false, is_visible: true },
+    { color_name: 'Slate Grey', color_hex: '#5B636E', sku_suffix: 'GRY', is_default: false, is_visible: true },
+    { color_name: 'Forest Pine', color_hex: '#234A3C', sku_suffix: 'PIN', is_default: false, is_visible: true },
   ],
 };
+
+const ADMIN_SIZE_OPTIONS = [
+  { key: 'Small', label: 'Small', range: 'Below 48 mm' },
+  { key: 'Medium', label: 'Medium', range: '48 to 55 mm' },
+  { key: 'Large', label: 'Large', range: 'Above 55 mm' },
+  { key: 'XL', label: 'XL', range: 'Above 58 mm' },
+];
 
 const TRYON_SILHOUETTE_OPTIONS = [
   ['rectangle', 'Rectangle Optical'],
@@ -142,7 +156,9 @@ export default function AdminDashboardPage() {
   const [orderStatusFilter, setOrderStatusFilter] = useState('');
   const [customerSearch, setCustomerSearch] = useState('');
 
-  // Active Detail Modals
+  // Active Detail Modals & Selected Product Inline Controls
+  const [selectedProdId, setSelectedProdId] = useState(null);
+  const [optionsBusyId, setOptionsBusyId] = useState(null);
   const [detailProductId, setDetailProductId] = useState(null);
   const [detailOrderId, setDetailOrderId] = useState(null);
   const [detailRx, setDetailRx] = useState(null);
@@ -478,12 +494,19 @@ export default function AdminDashboardPage() {
       description: p.description || '',
       material: p.material || '',
       price_cad: Number(p.price_cad),
+      price_tier: p.price_tier || 'Standard',
+      gender_group: p.gender_group || 'men',
       badge: p.badge || '',
       lens_width_mm: p.lens_width_mm || '',
       bridge_width_mm: p.bridge_width_mm || '',
       temple_length_mm: p.temple_length_mm || '',
       frame_width_mm: p.frame_width_mm || '',
-      fit_category: p.fit_category || 'Medium',
+      fit_category: p.default_size || p.fit_category || 'Medium',
+      default_size: p.default_size || p.fit_category || 'Medium',
+      available_sizes:
+        Array.isArray(p.available_sizes) && p.available_sizes.length > 0
+          ? p.available_sizes
+          : ['Small', 'Medium', 'Large'],
       is_featured: Boolean(p.is_featured),
       is_visible: Boolean(p.is_visible),
       is_placeholder: Boolean(p.is_placeholder),
@@ -496,12 +519,16 @@ export default function AdminDashboardPage() {
       primary_image_url: p.primary_image || '',
       variants: (p.variants || []).length
         ? p.variants.map((v) => ({
+            id: v.id,
             color_name: v.color_name,
             color_hex: v.color_hex,
             sku_suffix: v.sku_suffix || '',
             is_default: Boolean(v.is_default),
+            is_visible: v.is_visible === undefined ? true : Boolean(v.is_visible),
           }))
-        : [{ color_name: 'Matte Onyx', color_hex: '#191C1F', sku_suffix: 'BLK', is_default: true }],
+        : [
+            { color_name: 'Matte Black', color_hex: '#1A1A1A', sku_suffix: 'BLK', is_default: true, is_visible: true },
+          ],
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -570,6 +597,24 @@ export default function AdminDashboardPage() {
       await loadAllAdmin();
     } catch (err) {
       notify(err.message);
+    }
+  };
+
+  const handleQuickPatchProductOptions = async (p, patchBody, successMsg) => {
+    setOptionsBusyId(p.id);
+    try {
+      const res = await apiRequest(`/api/admin/products/${p.id}/options`, {
+        method: 'PATCH',
+        body: patchBody,
+      });
+      if (res?.product) {
+        setProducts((prev) => prev.map((item) => (item.id === p.id ? res.product : item)));
+      }
+      if (successMsg) notify(successMsg);
+    } catch (err) {
+      notify(err.message);
+    } finally {
+      setOptionsBusyId(null);
     }
   };
 
@@ -1502,7 +1547,127 @@ export default function AdminDashboardPage() {
                     <textarea className="textarea" value={prodForm.description} onChange={(e) => setProdForm({ ...prodForm, description: e.target.value })} />
                   </div>
 
-                  {/* Color Swatches Manager */}
+                  {/* Frame Size Radio Buttons + Show/Hide Sizes + Tier/Gender */}
+                  <div style={{ padding: 14, background: '#f5f8f7', border: '1px solid #cce3de', borderRadius: 6, marginBottom: 16 }}>
+                    <div className="grid-2" style={{ gap: 14, marginBottom: 12 }}>
+                      <div className="field" style={{ marginBottom: 0 }}>
+                        <label>Pricing Tier (Official CAD Category)</label>
+                        <select
+                          className="select"
+                          value={prodForm.price_tier || 'Standard'}
+                          onChange={(e) => setProdForm({ ...prodForm, price_tier: e.target.value })}
+                        >
+                          <option value="Standard">Standard (C$ 139)</option>
+                          <option value="Premium">Premium (C$ 215)</option>
+                          <option value="Luxury">Luxury (C$ 269–369)</option>
+                          <option value="Kids">Kids (C$ 129)</option>
+                        </select>
+                      </div>
+                      <div className="field" style={{ marginBottom: 0 }}>
+                        <label>Gender / Visibility Group</label>
+                        <select
+                          className="select"
+                          value={prodForm.gender_group || 'men'}
+                          onChange={(e) => setProdForm({ ...prodForm, gender_group: e.target.value })}
+                        >
+                          <option value="men">Men&apos;s Only</option>
+                          <option value="women">Women&apos;s Only</option>
+                          <option value="unisex">Men &amp; Women (Unisex — appears in both)</option>
+                          <option value="kids">Kids&apos;</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div style={{ marginBottom: 12 }}>
+                      <div className="eyebrow" style={{ marginBottom: 6 }}>
+                        PRIMARY FRAME SIZE (PRODUCT FIT CATEGORY)
+                      </div>
+                      <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+                        {ADMIN_SIZE_OPTIONS.map((sz) => (
+                          <label
+                            key={sz.key}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '6px 11px',
+                              borderRadius: 6,
+                              border: `1.5px solid ${prodForm.default_size === sz.key ? 'var(--accent)' : 'var(--border)'}`,
+                              background: prodForm.default_size === sz.key ? '#ecfdf5' : '#fff',
+                              fontSize: 12.5,
+                              fontWeight: prodForm.default_size === sz.key ? 700 : 500,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <input
+                              type="radio"
+                              name="edit_prod_default_size"
+                              checked={prodForm.default_size === sz.key}
+                              onChange={() =>
+                                setProdForm({
+                                  ...prodForm,
+                                  default_size: sz.key,
+                                  fit_category: sz.key,
+                                  available_sizes: prodForm.available_sizes?.includes(sz.key)
+                                    ? prodForm.available_sizes
+                                    : [...(prodForm.available_sizes || []), sz.key],
+                                })
+                              }
+                            />
+                            <span>{sz.label}</span>
+                            <span style={{ color: 'var(--ink-muted)', fontSize: 11 }}>({sz.range})</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="eyebrow" style={{ marginBottom: 6 }}>
+                        SHOW / HIDE SIZE OPTIONS ON PRODUCT PAGE (SMALL / MEDIUM / LARGE / XL)
+                      </div>
+                      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                        {ADMIN_SIZE_OPTIONS.map((sz) => {
+                          const enabled = (prodForm.available_sizes || ['Small', 'Medium', 'Large']).includes(sz.key);
+                          return (
+                            <label
+                              key={sz.key}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                padding: '5px 10px',
+                                borderRadius: 999,
+                                border: '1px solid var(--border)',
+                                background: enabled ? '#fff' : '#f1f5f9',
+                                opacity: enabled ? 1 : 0.65,
+                                fontSize: 12.5,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={enabled}
+                                onChange={(e) => {
+                                  const curr = prodForm.available_sizes || ['Small', 'Medium', 'Large'];
+                                  const next = e.target.checked
+                                    ? [...new Set([...curr, sz.key])]
+                                    : curr.filter((s) => s !== sz.key);
+                                  if (next.length === 0) return;
+                                  setProdForm({ ...prodForm, available_sizes: next });
+                                }}
+                              />
+                              <span>{sz.label}</span>
+                              <span style={{ fontSize: 10.5, color: enabled ? 'var(--accent)' : 'var(--ink-muted)' }}>
+                                {enabled ? 'Shown' : 'Hidden'}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Color Swatches Manager (with Per-Color Show/Hide Toggle!) */}
                   <div style={{ padding: 14, background: 'var(--bg-ivory)', border: '1px solid var(--border)', borderRadius: 6, marginBottom: 16 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                       <span className="eyebrow">FRAME COLOR SWATCHES ({prodForm.variants?.length || 0})</span>
@@ -1514,7 +1679,7 @@ export default function AdminDashboardPage() {
                             ...prev,
                             variants: [
                               ...(prev.variants || []),
-                              { color_name: 'Deep Pine', color_hex: '#183C38', sku_suffix: 'NEW', is_default: false },
+                              { color_name: 'Deep Pine', color_hex: '#183C38', sku_suffix: 'NEW', is_default: false, is_visible: true },
                             ],
                           }))
                         }
@@ -1538,7 +1703,7 @@ export default function AdminDashboardPage() {
                           <input
                             className="input"
                             style={{ flex: 1, minHeight: 36, minWidth: 150 }}
-                            placeholder="Color name (e.g. Matte Onyx)"
+                            placeholder="Color name (e.g. Matte Black)"
                             value={v.color_name}
                             onChange={(e) => {
                               const next = [...prodForm.variants];
@@ -1557,6 +1722,18 @@ export default function AdminDashboardPage() {
                               setProdForm({ ...prodForm, variants: next });
                             }}
                           />
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={v.is_visible !== false}
+                              onChange={(e) => {
+                                const next = [...prodForm.variants];
+                                next[idx] = { ...v, is_visible: e.target.checked };
+                                setProdForm({ ...prodForm, variants: next });
+                              }}
+                            />
+                            {v.is_visible !== false ? 'Visible' : 'Hidden'}
+                          </label>
                           {prodForm.variants.length > 1 && (
                             <button
                               type="button"
@@ -1693,27 +1870,52 @@ export default function AdminDashboardPage() {
                           : p.stock_state === 'low_stock'
                           ? '#b54708'
                           : '#0e4d45';
+                      const isRowSelected = selectedProdId === p.id;
+                      const prodSizes =
+                        Array.isArray(p.available_sizes) && p.available_sizes.length > 0
+                          ? p.available_sizes
+                          : ['Small', 'Medium', 'Large'];
+                      const prodDefaultSize = p.default_size || p.fit_category || 'Medium';
+                      const visibleColorCount = (p.variants || []).filter((v) => v.is_visible !== 0).length;
                       return (
-                      <tr key={p.id}>
+                      <React.Fragment key={p.id}>
+                      <tr
+                        onClick={() => setSelectedProdId(isRowSelected ? null : p.id)}
+                        style={{
+                          cursor: 'pointer',
+                          background: isRowSelected ? '#f2faf8' : undefined,
+                        }}
+                      >
                         <td>
                           <img
                             src={p.primary_image}
                             alt={p.name}
-                            style={{ width: 64, height: 48, objectFit: 'cover', borderRadius: 4, background: '#fff', border: '1px solid var(--border)' }}
+                            style={{ width: 64, height: 48, objectFit: 'contain', borderRadius: 4, background: '#fff', border: '1px solid var(--border)' }}
                           />
                         </td>
                         <td>
                           <strong>{p.name}</strong>
                           <div className="mono-spec">
-                            ID: <strong style={{ color: 'var(--accent)' }}>{p.product_code || p.id}</strong> • Model: {p.model_no || p.sku} • {(p.variants || []).length} colors
+                            ID: <strong style={{ color: 'var(--accent)' }}>{p.product_code || p.id}</strong> • Model: {p.model_no || p.sku}
+                          </div>
+                          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 4 }}>
+                            <span className="badge badge-teal" style={{ fontSize: 10, padding: '1px 7px' }}>
+                              {p.price_tier || 'Standard'}
+                            </span>
+                            <span className="badge" style={{ fontSize: 10, padding: '1px 7px' }}>
+                              Size: {prodDefaultSize} ({prodSizes.join('/')})
+                            </span>
+                            <span className="badge" style={{ fontSize: 10, padding: '1px 7px' }}>
+                              {visibleColorCount}/{(p.variants || []).length} colors
+                            </span>
                           </div>
                         </td>
                         <td>
-                          {p.category_name}
+                          {p.gender_group === 'unisex' ? "Men's & Women's (Unisex)" : p.category_name}
                           {p.shape_name ? ` • ${p.shape_name}` : ''}
                         </td>
                         <td><strong>{formatCAD(p.price_cad)}</strong></td>
-                        <td>
+                        <td onClick={(e) => e.stopPropagation()}>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                               <span
@@ -1764,7 +1966,7 @@ export default function AdminDashboardPage() {
                             </div>
                           </div>
                         </td>
-                        <td>
+                        <td onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
                             onClick={() => handleToggleProductVisibility(p)}
@@ -1776,8 +1978,17 @@ export default function AdminDashboardPage() {
                             {p.is_visible ? 'Visible' : 'Hidden'}
                           </button>
                         </td>
-                        <td>
+                        <td onClick={(e) => e.stopPropagation()}>
                           <div className="admin-action-group">
+                            <button
+                              type="button"
+                              className={`btn btn-sm ${isRowSelected ? 'btn-accent' : 'btn-outline'}`}
+                              style={{ padding: '5px 9px', fontSize: 11.5 }}
+                              onClick={() => setSelectedProdId(isRowSelected ? null : p.id)}
+                              title="Configure Small/Medium/Large/XL sizes and color visibility"
+                            >
+                              Sizes &amp; Colors
+                            </button>
                             <button
                               type="button"
                               className="btn btn-outline btn-sm"
@@ -1814,6 +2025,238 @@ export default function AdminDashboardPage() {
                           </div>
                         </td>
                       </tr>
+
+                      {/* INLINE EXPANDED SIZE RADIO BUTTONS + SHOW/HIDE SIZES (S/M/L/XL) + SHOW/HIDE COLORS */}
+                      {isRowSelected && (
+                        <tr style={{ background: '#f8fbfa' }}>
+                          <td colSpan={7} style={{ padding: '16px 18px', borderBottom: '2px solid var(--accent)' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                              {/* Detailed Category + Primary Size Header */}
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                                <div>
+                                  <span className="eyebrow" style={{ color: 'var(--accent)' }}>
+                                    SELECTED PRODUCT CONTROLS • ID {p.product_code || p.id}
+                                  </span>
+                                  <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink)', marginTop: 2 }}>
+                                    {p.name} —{' '}
+                                    <span style={{ color: 'var(--accent)' }}>
+                                      {p.price_tier || 'Standard'} Tier ({formatCAD(p.price_cad)})
+                                    </span>{' '}
+                                    • Category:{' '}
+                                    <strong>
+                                      {p.gender_group === 'unisex' ? "Men's & Women's" : p.category_name}
+                                    </strong>{' '}
+                                    • Fit Category: <strong>{prodDefaultSize}</strong>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="btn btn-outline btn-sm"
+                                  onClick={() => setSelectedProdId(null)}
+                                >
+                                  Collapse
+                                </button>
+                              </div>
+
+                              {/* 1. Primary Frame Size Radio Buttons (Small / Medium / Large) */}
+                              <div
+                                style={{
+                                  padding: 12,
+                                  background: '#ffffff',
+                                  border: '1px solid var(--border)',
+                                  borderRadius: 8,
+                                }}
+                              >
+                                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.09em', textTransform: 'uppercase', color: 'var(--ink-muted)', marginBottom: 8 }}>
+                                  1. Product Fit Size Category (Select Primary Size Radio)
+                                </div>
+                                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                                  {['Small', 'Medium', 'Large'].map((szKey) => {
+                                    const spec = ADMIN_SIZE_OPTIONS.find((s) => s.key === szKey);
+                                    const checked = prodDefaultSize === szKey;
+                                    return (
+                                      <label
+                                        key={szKey}
+                                        style={{
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 8,
+                                          padding: '8px 14px',
+                                          borderRadius: 8,
+                                          border: `1.5px solid ${checked ? 'var(--accent)' : 'var(--border)'}`,
+                                          background: checked ? '#ecfdf5' : '#fff',
+                                          cursor: optionsBusyId === p.id ? 'wait' : 'pointer',
+                                          fontSize: 13,
+                                        }}
+                                      >
+                                        <input
+                                          type="radio"
+                                          name={`row_primary_size_${p.id}`}
+                                          checked={checked}
+                                          disabled={optionsBusyId === p.id}
+                                          onChange={() => {
+                                            const nextAvail = prodSizes.includes(szKey)
+                                              ? prodSizes
+                                              : [...prodSizes, szKey];
+                                            handleQuickPatchProductOptions(
+                                              p,
+                                              { default_size: szKey, available_sizes: nextAvail },
+                                              `${p.name}: Primary size set to ${szKey} (${spec?.range}).`
+                                            );
+                                          }}
+                                        />
+                                        <strong>{szKey}</strong>
+                                        <span style={{ color: 'var(--ink-muted)', fontSize: 11.5 }}>
+                                          ({spec?.range})
+                                        </span>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              {/* 2. Show / Hide Size Options (Small, Medium, Large, XL) */}
+                              <div
+                                style={{
+                                  padding: 12,
+                                  background: '#ffffff',
+                                  border: '1px solid var(--border)',
+                                  borderRadius: 8,
+                                }}
+                              >
+                                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.09em', textTransform: 'uppercase', color: 'var(--ink-muted)', marginBottom: 8 }}>
+                                  2. Show / Hide Frame Sizes on Storefront (Small, Medium, Large, XL)
+                                </div>
+                                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                                  {ADMIN_SIZE_OPTIONS.map((sz) => {
+                                    const isShown = prodSizes.includes(sz.key);
+                                    return (
+                                      <button
+                                        key={sz.key}
+                                        type="button"
+                                        disabled={optionsBusyId === p.id || (isShown && prodSizes.length <= 1)}
+                                        onClick={() => {
+                                          const nextSizes = isShown
+                                            ? prodSizes.filter((s) => s !== sz.key)
+                                            : [...prodSizes, sz.key];
+                                          const nextDefault = nextSizes.includes(prodDefaultSize)
+                                            ? prodDefaultSize
+                                            : nextSizes[0];
+                                          handleQuickPatchProductOptions(
+                                            p,
+                                            { default_size: nextDefault, available_sizes: nextSizes },
+                                            `${p.name}: Size "${sz.label}" is now ${isShown ? 'hidden' : 'shown'} on storefront.`
+                                          );
+                                        }}
+                                        style={{
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 7,
+                                          padding: '7px 12px',
+                                          borderRadius: 999,
+                                          border: `1.5px solid ${isShown ? 'var(--accent)' : '#cbd5e1'}`,
+                                          background: isShown ? '#eff8f6' : '#f1f5f9',
+                                          color: isShown ? '#0e4d45' : '#64748b',
+                                          fontSize: 12.5,
+                                          fontWeight: 600,
+                                          cursor: 'pointer',
+                                        }}
+                                      >
+                                        {isShown ? <Eye size={13} /> : <EyeOff size={13} />}
+                                        <span>{sz.label}</span>
+                                        <span style={{ fontSize: 11, opacity: 0.8 }}>({sz.range})</span>
+                                        <span
+                                          style={{
+                                            fontSize: 10,
+                                            textTransform: 'uppercase',
+                                            padding: '1px 6px',
+                                            borderRadius: 999,
+                                            background: isShown ? 'var(--accent)' : '#94a3b8',
+                                            color: '#fff',
+                                          }}
+                                        >
+                                          {isShown ? 'Shown' : 'Hidden'}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              {/* 3. Show / Hide Specific Color Swatches */}
+                              <div
+                                style={{
+                                  padding: 12,
+                                  background: '#ffffff',
+                                  border: '1px solid var(--border)',
+                                  borderRadius: 8,
+                                }}
+                              >
+                                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.09em', textTransform: 'uppercase', color: 'var(--ink-muted)', marginBottom: 8 }}>
+                                  3. Show / Hide Color Options on Storefront ({visibleColorCount} of {(p.variants || []).length} visible)
+                                </div>
+                                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                                  {(p.variants || []).map((v) => {
+                                    const colorShown = v.is_visible !== 0;
+                                    return (
+                                      <button
+                                        key={v.id}
+                                        type="button"
+                                        disabled={optionsBusyId === p.id || (colorShown && visibleColorCount <= 1)}
+                                        onClick={() =>
+                                          handleQuickPatchProductOptions(
+                                            p,
+                                            { variant_visibility: [{ id: v.id, is_visible: !colorShown }] },
+                                            `${p.name}: Color "${v.color_name}" is now ${colorShown ? 'hidden' : 'shown'}.`
+                                          )
+                                        }
+                                        style={{
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 7,
+                                          padding: '7px 12px',
+                                          borderRadius: 999,
+                                          border: `1.5px solid ${colorShown ? 'var(--accent)' : '#cbd5e1'}`,
+                                          background: colorShown ? '#ffffff' : '#f1f5f9',
+                                          color: colorShown ? 'var(--ink)' : '#64748b',
+                                          fontSize: 12.5,
+                                          fontWeight: 600,
+                                          opacity: colorShown ? 1 : 0.72,
+                                          cursor: 'pointer',
+                                        }}
+                                      >
+                                        <span
+                                          style={{
+                                            width: 14,
+                                            height: 14,
+                                            borderRadius: '50%',
+                                            background: v.color_hex,
+                                            border: '1px solid rgba(0,0,0,0.22)',
+                                          }}
+                                        />
+                                        <span>{v.color_name}</span>
+                                        <span
+                                          style={{
+                                            fontSize: 10,
+                                            textTransform: 'uppercase',
+                                            padding: '1px 6px',
+                                            borderRadius: 999,
+                                            background: colorShown ? 'var(--accent)' : '#94a3b8',
+                                            color: '#fff',
+                                          }}
+                                        >
+                                          {colorShown ? 'Shown' : 'Hidden'}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                      </React.Fragment>
                     );})}
                   </tbody>
                 </table>

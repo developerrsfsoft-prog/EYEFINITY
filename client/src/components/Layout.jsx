@@ -3,6 +3,7 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Camera,
   ChevronDown,
+  ChevronRight,
   Heart,
   Menu,
   MessageCircle,
@@ -192,7 +193,9 @@ function BagDrawer() {
                     )}
                     {item.variant_name && (
                       <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                        Finish: {item.variant_name} {item.measurement_code ? `• ${item.measurement_code}` : ''}
+                        Finish: {item.variant_name}
+                        {item.configuration?.frameSize ? ` • Size: ${item.configuration.frameSize}` : ''}
+                        {item.measurement_code ? ` • ${item.measurement_code}` : ''}
                       </div>
                     )}
                     {item.lens_type_name ? (
@@ -279,6 +282,21 @@ function BagDrawer() {
               <span>Subtotal</span>
               <strong>{formatCAD(cart.subtotal_cad)}</strong>
             </div>
+            {Number(cart.discount_cad || 0) > 0 && (
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  marginBottom: 6,
+                  fontSize: 12.5,
+                  color: '#0e6251',
+                  fontWeight: 600,
+                }}
+              >
+                <span>{cart.discount_label || 'Multi-Frame Discount'}</span>
+                <span>−{formatCAD(cart.discount_cad)}</span>
+              </div>
+            )}
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontSize: 13 }}>
               <span style={{ color: 'var(--ink-muted)' }}>Canadian Shipping</span>
               <span>{cart.shipping_cad === 0 ? 'Complimentary' : formatCAD(cart.shipping_cad)}</span>
@@ -446,6 +464,8 @@ export default function Layout({ children }) {
   const { user, cart, wishlist, settings, setBagOpen, notify } = useApp();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [navDropdownOpen, setNavDropdownOpen] = useState(false);
+  const [activeSubmenu, setActiveSubmenu] = useState('mens');
+  const [mobileExpandedGroup, setMobileExpandedGroup] = useState('mens');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searchFocused, setSearchFocused] = useState(false);
@@ -454,12 +474,43 @@ export default function Layout({ children }) {
   const dropdownRef = useRef(null);
   const navigate = useNavigate();
 
+  const TIER_SUBITEMS = {
+    mens: [
+      { to: '/eyeglasses?category=mens-eyeglasses', label: "All Men's Eyeglasses", price: '27 styles (incl. Unisex)' },
+      { to: '/eyeglasses?category=mens-eyeglasses&tier=Standard', label: 'Standard', price: 'C$ 139 CAD' },
+      { to: '/eyeglasses?category=mens-eyeglasses&tier=Premium', label: 'Premium', price: 'C$ 215 CAD' },
+      { to: '/eyeglasses?category=mens-eyeglasses&tier=Luxury', label: 'Luxury', price: 'C$ 269 – 369 CAD' },
+    ],
+    womens: [
+      { to: '/eyeglasses?category=womens-eyeglasses', label: "All Women's Eyeglasses", price: '26 styles (incl. Unisex)' },
+      { to: '/eyeglasses?category=womens-eyeglasses&tier=Standard', label: 'Standard', price: 'C$ 139 CAD' },
+      { to: '/eyeglasses?category=womens-eyeglasses&tier=Premium', label: 'Premium', price: 'C$ 215 CAD' },
+      { to: '/eyeglasses?category=womens-eyeglasses&tier=Luxury', label: 'Luxury', price: 'C$ 269 – 369 CAD' },
+    ],
+  };
+
   const EYEGLASSES_MENU_ITEMS = [
-    { to: '/eyeglasses', label: 'All Eyeglasses', meta: '72 frames • Real Product IDs' },
-    { to: '/eyeglasses?category=mens-eyeglasses', label: "Men's Eyeglasses", meta: '34 styles • Air Classics, Comfort & Flex' },
-    { to: '/eyeglasses?category=womens-eyeglasses', label: "Women's Eyeglasses", meta: '10 styles • Air POP, Cat-Eye & Studio' },
-    { to: '/eyeglasses?category=kids-eyeglasses', label: "Kids' Eyeglasses", meta: '24 styles • Hooper E-Lock, Flex & Skool' },
-    { to: '/eyeglasses?category=luxury-eyeglasses', label: 'Special & Polarized', meta: '4 styles • Dark Knight, Studio & Polarized' },
+    { key: 'all', to: '/eyeglasses', label: 'All Eyeglasses', meta: '60 frames • Official CAD Rates' },
+    {
+      key: 'mens',
+      to: '/eyeglasses?category=mens-eyeglasses',
+      label: "Men's Eyeglasses",
+      meta: 'Standard • Premium • Luxury',
+      hasSubmenu: true,
+    },
+    {
+      key: 'womens',
+      to: '/eyeglasses?category=womens-eyeglasses',
+      label: "Women's Eyeglasses",
+      meta: 'Standard • Premium • Luxury',
+      hasSubmenu: true,
+    },
+    {
+      key: 'kids',
+      to: '/eyeglasses?category=kids-eyeglasses',
+      label: "Kids' Eyeglasses",
+      meta: 'All Kids C$ 129 CAD',
+    },
   ];
 
   useEffect(() => {
@@ -596,48 +647,145 @@ export default function Layout({ children }) {
                     left: -12,
                     paddingTop: 10,
                     zIndex: 200,
-                    minWidth: 270,
+                    minWidth: 520,
                   }}
                 >
                   <div
                     style={{
                       background: '#fff',
                       border: '1px solid var(--border)',
-                      borderRadius: 8,
-                      boxShadow: '0 16px 40px rgba(17, 24, 28, 0.12)',
-                      padding: 8,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 2,
+                      borderRadius: 10,
+                      boxShadow: '0 18px 46px rgba(17, 24, 28, 0.14)',
+                      padding: 10,
+                      display: 'grid',
+                      gridTemplateColumns: '245px 1fr',
+                      gap: 10,
+                      alignItems: 'stretch',
                     }}
                   >
-                    {EYEGLASSES_MENU_ITEMS.map((item) => (
-                      <Link
-                        key={item.to}
-                        to={item.to}
-                        role="menuitem"
-                        onClick={() => setNavDropdownOpen(false)}
+                    {/* Left Primary Column: All, Men's (Dropdown), Women's (Dropdown), Kids' */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3, borderRight: '1px solid var(--border)', paddingRight: 10 }}>
+                      {EYEGLASSES_MENU_ITEMS.map((item) => {
+                        const isActiveSub = item.hasSubmenu && activeSubmenu === item.key;
+                        if (item.hasSubmenu) {
+                          return (
+                            <div
+                              key={item.key}
+                              onMouseEnter={() => setActiveSubmenu(item.key)}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                padding: '9px 11px',
+                                borderRadius: 7,
+                                background: isActiveSub ? 'var(--bg-ivory)' : 'transparent',
+                                border: isActiveSub ? '1px solid #cbd5e1' : '1px solid transparent',
+                                cursor: 'pointer',
+                                transition: 'all 0.15s ease',
+                              }}
+                              onClick={() => setActiveSubmenu(item.key)}
+                            >
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink)' }}>
+                                  {item.label}
+                                </div>
+                                <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 1 }}>
+                                  {item.meta}
+                                </div>
+                              </div>
+                              <ChevronRight size={15} color={isActiveSub ? 'var(--accent)' : 'var(--ink-muted)'} />
+                            </div>
+                          );
+                        }
+                        return (
+                          <Link
+                            key={item.key}
+                            to={item.to}
+                            role="menuitem"
+                            onClick={() => setNavDropdownOpen(false)}
+                            style={{
+                              display: 'block',
+                              padding: '9px 11px',
+                              borderRadius: 7,
+                              transition: 'background 0.15s ease',
+                            }}
+                            onMouseEnter={(e) => {
+                              e.currentTarget.style.background = 'var(--bg-ivory)';
+                            }}
+                            onMouseLeave={(e) => {
+                              e.currentTarget.style.background = 'transparent';
+                            }}
+                          >
+                            <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink)' }}>
+                              {item.label}
+                            </div>
+                            <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 1 }}>
+                              {item.meta}
+                            </div>
+                          </Link>
+                        );
+                      })}
+                    </div>
+
+                    {/* Right Nested Tier Sub-Dropdown for Men's or Women's (Standard / Premium / Luxury) */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '2px 4px' }}>
+                      <div
                         style={{
-                          display: 'block',
-                          padding: '9px 12px',
-                          borderRadius: 6,
-                          transition: 'background 0.15s ease',
-                        }}
-                        onMouseEnter={(e) => {
-                          e.currentTarget.style.background = 'var(--bg-ivory)';
-                        }}
-                        onMouseLeave={(e) => {
-                          e.currentTarget.style.background = 'transparent';
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          letterSpacing: '0.1em',
+                          textTransform: 'uppercase',
+                          color: 'var(--accent)',
+                          padding: '4px 10px 6px',
+                          borderBottom: '1px solid var(--border)',
                         }}
                       >
-                        <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink)' }}>
-                          {item.label}
-                        </div>
-                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 1 }}>
-                          {item.meta}
-                        </div>
-                      </Link>
-                    ))}
+                        {activeSubmenu === 'womens' ? "Women's Tiers (Incl. Unisex)" : "Men's Tiers (Incl. Unisex)"}
+                      </div>
+                      {(TIER_SUBITEMS[activeSubmenu] || TIER_SUBITEMS.mens).map((sub) => (
+                        <Link
+                          key={sub.to}
+                          to={sub.to}
+                          role="menuitem"
+                          onClick={() => setNavDropdownOpen(false)}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            padding: '9px 10px',
+                            borderRadius: 6,
+                            transition: 'background 0.15s ease',
+                          }}
+                          onMouseEnter={(e) => {
+                            e.currentTarget.style.background = 'var(--bg-ivory)';
+                          }}
+                          onMouseLeave={(e) => {
+                            e.currentTarget.style.background = 'transparent';
+                          }}
+                        >
+                          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>
+                            {sub.label}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 600,
+                              color: 'var(--accent)',
+                              background: '#eff8f6',
+                              padding: '2px 8px',
+                              borderRadius: 999,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {sub.price}
+                          </span>
+                        </Link>
+                      ))}
+                      <div style={{ marginTop: 'auto', padding: '8px 10px 2px', fontSize: 11, color: 'var(--ink-muted)' }}>
+                        10% off first order • Multi-frame savings up to 60% off
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}
@@ -759,13 +907,73 @@ export default function Layout({ children }) {
                 placeholder="Search frames, lenses, shapes..."
               />
             </form>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <Link
+                to="/eyeglasses"
+                onClick={() => setMobileMenuOpen(false)}
+                style={{ fontSize: 15, fontWeight: 600, padding: '6px 0', borderBottom: '1px solid var(--border)' }}
+              >
+                All Eyeglasses (60)
+              </Link>
+
+              {/* Expandable Men's & Women's Tier Dropdowns on Mobile */}
               {[
-                ['/eyeglasses', 'All Eyeglasses (72)'],
-                ['/eyeglasses?category=mens-eyeglasses', "Men's Eyeglasses (25)"],
-                ['/eyeglasses?category=womens-eyeglasses', "Women's Eyeglasses (25)"],
-                ['/eyeglasses?category=kids-eyeglasses', "Kids' Eyeglasses (10)"],
-                ['/eyeglasses?category=luxury-eyeglasses', 'Luxury Eyeglasses (12)'],
+                { key: 'mens', label: "Men's Eyeglasses" },
+                { key: 'womens', label: "Women's Eyeglasses" },
+              ].map((grp) => {
+                const open = mobileExpandedGroup === grp.key;
+                return (
+                  <div key={grp.key} style={{ borderBottom: '1px solid var(--border)', paddingBottom: 6 }}>
+                    <button
+                      type="button"
+                      onClick={() => setMobileExpandedGroup(open ? '' : grp.key)}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        background: 'none',
+                        border: 0,
+                        padding: '6px 0',
+                        fontSize: 15,
+                        fontWeight: 600,
+                        color: 'var(--ink)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <span>{grp.label}</span>
+                      <ChevronDown
+                        size={16}
+                        style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.18s ease' }}
+                      />
+                    </button>
+                    {open && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '4px 0 6px 14px' }}>
+                        {TIER_SUBITEMS[grp.key].map((sub) => (
+                          <Link
+                            key={sub.to}
+                            to={sub.to}
+                            onClick={() => setMobileMenuOpen(false)}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              fontSize: 13.5,
+                              color: 'var(--ink-body)',
+                              padding: '4px 0',
+                            }}
+                          >
+                            <span>{sub.label}</span>
+                            <span style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 600 }}>{sub.price}</span>
+                          </Link>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {[
+                ['/eyeglasses?category=kids-eyeglasses', "Kids' Eyeglasses (All C$ 129)"],
                 ['/virtual-try-on', 'Virtual Try-On (Live Fit)'],
                 ['/frame-size-guide', 'Frame Size Guide'],
                 ['/our-story', 'Our Story'],
