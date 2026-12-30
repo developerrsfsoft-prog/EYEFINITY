@@ -1,6 +1,6 @@
-const CACHE_PREFIX = 'eyefinity_api_v1:';
-const FRESH_TTL_MS = 90 * 1000; // 90s fresh window
-const STALE_TTL_MS = 10 * 60 * 1000; // 10min stale-while-revalidate window
+const CACHE_PREFIX = 'eyefinity_api_v2:';
+const FRESH_TTL_MS = 15 * 1000; // 15s fresh window
+const STALE_TTL_MS = 2 * 60 * 1000; // 2min stale-while-revalidate window
 
 const memoryCache = new Map();
 const inFlightGets = new Map();

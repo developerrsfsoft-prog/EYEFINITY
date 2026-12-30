@@ -3,12 +3,12 @@ import { getDb } from '../db/database.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 
 const router = express.Router();
-const PUBLIC_CACHE = 'public, max-age=30, s-maxage=120, stale-while-revalidate=600';
+const PUBLIC_CACHE = 'public, max-age=5, s-maxage=15, stale-while-revalidate=30';
 
 function setPublicCache(res) {
   res.set('Cache-Control', PUBLIC_CACHE);
-  res.set('CDN-Cache-Control', 'public, s-maxage=120, stale-while-revalidate=600');
-  res.set('Vercel-CDN-Cache-Control', 'public, s-maxage=120, stale-while-revalidate=600');
+  res.set('CDN-Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
+  res.set('Vercel-CDN-Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
 }
 
 const VALID_FRAME_SIZES = ['Small', 'Medium', 'Large', 'XL'];
@@ -261,7 +261,8 @@ router.get(
        FROM products p
        JOIN categories c ON c.id = p.category_id
        LEFT JOIN frame_shapes fs ON fs.id = p.frame_shape_id
-       WHERE p.slug = ? AND p.is_visible = 1`,
+       WHERE (p.slug = ? OR p.product_code = ?) AND p.is_visible = 1`,
+      req.params.slug,
       req.params.slug
     );
 

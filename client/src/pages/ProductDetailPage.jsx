@@ -99,7 +99,7 @@ export default function ProductDetailPage() {
 
     let cancelled = false;
     setError('');
-    apiRequest(endpoint)
+    apiRequest(endpoint, { bypassCache: true })
       .then((res) => {
         if (cancelled) return;
         setProduct(res.product);
