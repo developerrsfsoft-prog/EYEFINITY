@@ -255,28 +255,13 @@ export default function ProductDetailPage() {
         prescriptionId = null;
         powerSummary = 'Zero Power (Non-Prescription)';
       } else if (effRxMode === 'manual') {
-        if (!prescriptionId && effManualRx.patient_name?.trim().length >= 2) {
-          const rxRes = await apiRequest('/api/prescriptions/manual', {
-            method: 'POST',
-            body: {
-              patient_name: effManualRx.patient_name.trim(),
-              od_sph: effManualRx.od_sph || '0.00',
-              od_cyl: effManualRx.od_cyl || '0.00',
-              od_axis: Number(effManualRx.od_cyl || 0) !== 0 ? String(effManualRx.od_axis || '') : '',
-              od_add: selectedLensPkg.needsAddPower ? effManualRx.od_add || '+1.50' : '',
-              os_sph: effManualRx.os_sph || '0.00',
-              os_cyl: effManualRx.os_cyl || '0.00',
-              os_axis: Number(effManualRx.os_cyl || 0) !== 0 ? String(effManualRx.os_axis || '') : '',
-              os_add: selectedLensPkg.needsAddPower ? effManualRx.os_add || '+1.50' : '',
-              pd_single: effManualRx.pd_single || '63.0',
-              prescription_date: effManualRx.prescription_date || new Date().toISOString().slice(0, 10),
-              notes: `Product page Rx (${selectedLensPkg.name})`,
-            },
-          });
-          prescriptionId = rxRes?.prescription?.id || null;
-          if (rxRes?.prescription) setSavedRx(rxRes.prescription);
+        if (!prescriptionId || !effSavedRx?.original_filename) {
+          setLensDrawerOpen(true);
+          notify?.('Please upload your prescription document inside Enter Power Manually before adding to bag.');
+          setAddingBusy(false);
+          return;
         }
-        powerSummary = `Manual Rx (OD ${effManualRx.od_sph} / OS ${effManualRx.os_sph} • PD ${effManualRx.pd_single}mm)`;
+        powerSummary = `Manual Rx + Verified File (OD ${effManualRx.od_sph} / OS ${effManualRx.os_sph} • PD ${effManualRx.pd_single}mm • ${effSavedRx.original_filename})`;
       } else if (effRxMode === 'upload' && effSavedRx?.id) {
         prescriptionId = effSavedRx.id;
         powerSummary = `Uploaded Rx (${effSavedRx.original_filename || 'File attached'})`;

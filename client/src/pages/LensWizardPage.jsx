@@ -61,6 +61,7 @@ export default function LensWizardPage() {
   // Step 4 Prescription state
   const [rxTab, setRxTab] = useState('upload'); // 'upload' | 'manual' | 'submit_later'
   const [rxFile, setRxFile] = useState(null);
+  const [manualRxFile, setManualRxFile] = useState(null);
   const [savedPrescription, setSavedPrescription] = useState(null);
   const [rxBusy, setRxBusy] = useState(false);
   const [manualRx, setManualRx] = useState({
@@ -176,28 +177,35 @@ export default function LensWizardPage() {
         notify('Prescription uploaded securely to private vault.');
         setStep(5);
       } else if (rxTab === 'manual') {
-        const body = {
-          patient_name: manualRx.patient_name,
-          od_sph: manualRx.od_sph,
-          od_cyl: manualRx.od_cyl,
-          od_axis: manualRx.od_axis,
-          od_add: manualRx.od_add,
-          os_sph: manualRx.os_sph,
-          os_cyl: manualRx.os_cyl,
-          os_axis: manualRx.os_axis,
-          os_add: manualRx.os_add,
-          pd_single: manualRx.pd_mode === 'single' ? manualRx.pd_single : '',
-          pd_right: manualRx.pd_mode === 'dual' ? manualRx.pd_right : '',
-          pd_left: manualRx.pd_mode === 'dual' ? manualRx.pd_left : '',
-          prescription_date: manualRx.prescription_date,
-          notes: manualRx.notes,
-        };
-        const res = await apiRequest('/api/prescriptions/manual', {
+        if (!manualRxFile) {
+          throw new Error(
+            'Prescription upload is required: please upload a PDF, JPG, or PNG of your prescription before proceeding.'
+          );
+        }
+        const fd = new FormData();
+        fd.append('file', manualRxFile);
+        fd.append('submission_method', 'manual');
+        fd.append('patient_name', manualRx.patient_name || '');
+        fd.append('od_sph', manualRx.od_sph || '');
+        fd.append('od_cyl', manualRx.od_cyl || '');
+        fd.append('od_axis', manualRx.od_axis || '');
+        fd.append('od_add', manualRx.od_add || '');
+        fd.append('os_sph', manualRx.os_sph || '');
+        fd.append('os_cyl', manualRx.os_cyl || '');
+        fd.append('os_axis', manualRx.os_axis || '');
+        fd.append('os_add', manualRx.os_add || '');
+        fd.append('pd_single', manualRx.pd_mode === 'single' ? manualRx.pd_single : '');
+        fd.append('pd_right', manualRx.pd_mode === 'dual' ? manualRx.pd_right : '');
+        fd.append('pd_left', manualRx.pd_mode === 'dual' ? manualRx.pd_left : '');
+        fd.append('prescription_date', manualRx.prescription_date || '');
+        fd.append('notes', manualRx.notes || '');
+        const res = await apiRequest('/api/prescriptions/upload', {
           method: 'POST',
-          body,
+          body: fd,
+          isFormData: true,
         });
         setSavedPrescription(res.prescription);
-        notify('Prescription measurements validated and saved.');
+        notify('Prescription measurements and document validated and saved.');
         setStep(5);
       } else {
         const res = await apiRequest('/api/prescriptions/submit-later', {
@@ -836,6 +844,36 @@ export default function LensWizardPage() {
                           </div>
                         </div>
                       )}
+
+                      <div
+                        className="card-box"
+                        style={{
+                          marginTop: 14,
+                          padding: 16,
+                          background: manualRxFile ? '#f0fdf9' : '#fef2f2',
+                          border: `1.5px ${manualRxFile ? 'solid var(--accent)' : 'dashed #dc2626'}`,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                          <label htmlFor="manual-rx-file" style={{ fontWeight: 700, fontSize: 13 }}>
+                            Upload Prescription Document (PDF, JPG, or PNG) *
+                          </label>
+                          <span className={manualRxFile ? 'badge badge-teal' : 'badge'}>
+                            {manualRxFile ? 'Attached' : 'Compulsory'}
+                          </span>
+                        </div>
+                        <p style={{ fontSize: 12.5, color: 'var(--ink-body)', margin: '0 0 10px' }}>
+                          Uploading a copy of your eye prescription is required to verify manual measurements before proceeding.
+                        </p>
+                        <input
+                          id="manual-rx-file"
+                          type="file"
+                          accept=".pdf,.jpg,.jpeg,.png"
+                          className="input"
+                          required
+                          onChange={(e) => setManualRxFile(e.target.files?.[0] || null)}
+                        />
+                      </div>
                     </div>
                   )}
 

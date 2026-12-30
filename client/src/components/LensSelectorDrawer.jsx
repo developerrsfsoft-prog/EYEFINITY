@@ -174,6 +174,7 @@ export default function LensSelectorDrawer({
   const [powerType, setPowerType] = useState('single_vision');
   const [powerSubView, setPowerSubView] = useState('choose');
   const [sameBothEyes, setSameBothEyes] = useState(false);
+  const [manualRxFile, setManualRxFile] = useState(null);
   const [rxUploadBusy, setRxUploadBusy] = useState(false);
   const [rxError, setRxError] = useState('');
 
@@ -317,26 +318,33 @@ export default function LensSelectorDrawer({
       setRxError('Please enter Left Eye (OS) AXIS (1–180) because CYL is selected.');
       return;
     }
+    if (!manualRxFile) {
+      setRxError('Prescription upload is required: please upload a clear photo or PDF of your eye prescription before proceeding.');
+      return;
+    }
 
     setRxUploadBusy(true);
     try {
-      const payload = {
-        patient_name: manualRx.patient_name.trim(),
-        od_sph: manualRx.od_sph || '0.00',
-        od_cyl: manualRx.od_cyl || '0.00',
-        od_axis: Number(manualRx.od_cyl || 0) !== 0 ? String(manualRx.od_axis || '') : '',
-        od_add: (selectedPkg?.needsAddPower || powerType === 'reading_power') ? manualRx.od_add || '+1.50' : '',
-        os_sph: osSph || '0.00',
-        os_cyl: osCyl || '0.00',
-        os_axis: Number(osCyl || 0) !== 0 ? String(osAxis || '') : '',
-        os_add: (selectedPkg?.needsAddPower || powerType === 'reading_power') ? osAdd || '+1.50' : '',
-        pd_single: manualRx.pd_single || '63.0',
-        prescription_date: manualRx.prescription_date || new Date().toISOString().slice(0, 10),
-        notes: `Entered in Lens Drawer (${selectedPkg?.name || 'Optical Lens'})`,
-      };
-      const res = await apiRequest('/api/prescriptions/manual', {
+      const fd = new FormData();
+      fd.append('file', manualRxFile);
+      fd.append('submission_method', 'manual');
+      fd.append('patient_name', manualRx.patient_name.trim());
+      fd.append('od_sph', manualRx.od_sph || '0.00');
+      fd.append('od_cyl', manualRx.od_cyl || '0.00');
+      fd.append('od_axis', Number(manualRx.od_cyl || 0) !== 0 ? String(manualRx.od_axis || '') : '');
+      fd.append('od_add', (selectedPkg?.needsAddPower || powerType === 'reading_power') ? manualRx.od_add || '+1.50' : '');
+      fd.append('os_sph', osSph || '0.00');
+      fd.append('os_cyl', osCyl || '0.00');
+      fd.append('os_axis', Number(osCyl || 0) !== 0 ? String(osAxis || '') : '');
+      fd.append('os_add', (selectedPkg?.needsAddPower || powerType === 'reading_power') ? osAdd || '+1.50' : '');
+      fd.append('pd_single', manualRx.pd_single || '63.0');
+      fd.append('prescription_date', manualRx.prescription_date || new Date().toISOString().slice(0, 10));
+      fd.append('notes', `Manual Rx + Verified Upload (${selectedPkg?.name || 'Optical Lens'})`);
+
+      const res = await apiRequest('/api/prescriptions/upload', {
         method: 'POST',
-        body: payload,
+        body: fd,
+        isFormData: true,
       });
       const updatedManual = {
         ...manualRx,
@@ -998,7 +1006,7 @@ export default function LensSelectorDrawer({
                         Enter Power Manually
                       </div>
                       <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-                        Input your latest eye prescription (OD / OS • SPH, CYL, AXIS, PD)
+                        Input OD / OS (SPH, CYL, AXIS, PD) + required prescription upload
                       </div>
                       {savedRx?.submission_method === 'manual' && (
                         <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 600, marginTop: 4 }}>
@@ -1385,6 +1393,76 @@ export default function LensSelectorDrawer({
                       </div>
                     </div>
                   )}
+
+                  {/* Compulsory Prescription Document Upload inside Manual Power Entry */}
+                  <div
+                    style={{
+                      padding: '12px 14px',
+                      borderRadius: 12,
+                      border: manualRxFile
+                        ? '1.5px solid var(--accent)'
+                        : rxError.toLowerCase().includes('upload')
+                        ? '1.5px solid #dc2626'
+                        : '1.5px dashed #94a3b8',
+                      background: manualRxFile ? '#f0fdf9' : '#f8fafc',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a' }}>
+                        Upload Prescription Document *
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          letterSpacing: '0.06em',
+                          textTransform: 'uppercase',
+                          padding: '2px 7px',
+                          borderRadius: 999,
+                          background: manualRxFile ? '#d1fae5' : '#fee2e2',
+                          color: manualRxFile ? '#065f46' : '#b91c1c',
+                        }}
+                      >
+                        {manualRxFile ? 'Attached' : 'Required'}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11.5, color: '#475569', lineHeight: 1.4 }}>
+                      A photo or PDF of your prescription is required to verify your manual eye power before proceeding.
+                    </div>
+                    <label
+                      className={manualRxFile ? 'btn btn-outline btn-sm' : 'btn btn-accent btn-sm'}
+                      style={{ cursor: 'pointer', alignSelf: 'flex-start' }}
+                    >
+                      <Upload size={13} />
+                      <span>
+                        {manualRxFile
+                          ? `Change File (${manualRxFile.name})`
+                          : 'Upload Prescription (JPG, PNG, PDF) *'}
+                      </span>
+                      <input
+                        type="file"
+                        accept=".pdf,.jpg,.jpeg,.png"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] || null;
+                          e.target.value = '';
+                          if (file) {
+                            setManualRxFile(file);
+                            setRxError('');
+                          }
+                        }}
+                      />
+                    </label>
+                    {manualRxFile && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--accent)', fontWeight: 600 }}>
+                        <CheckCircle2 size={13} />
+                        <span>{manualRxFile.name} ready for optician verification</span>
+                      </div>
+                    )}
+                  </div>
 
                   {/* Clean Full-Width Responsive Action Buttons (ZERO overflow!) */}
                   <div className="ld-actions" style={{ marginTop: 2 }}>

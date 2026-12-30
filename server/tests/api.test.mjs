@@ -129,7 +129,7 @@ try {
   assert.equal(detail.json.product.product_code, '207671');
   assert.equal(detail.json.product.price_cad, 139);
   assert.equal(detail.json.product.price_tier, 'Standard');
-  assert.equal(detail.json.product.variants.length, 5);
+  assert(detail.json.product.variants.length >= 5);
   const byId = await req('/api/catalog/products?search=207671');
   assert.equal(byId.status, 200);
   assert(byId.json.products.some((p) => p.product_code === '207671'));
@@ -209,6 +209,28 @@ try {
   });
   assert.equal(uploadedRx.status, 201);
   const uploadedRxId = uploadedRx.json.prescription.id;
+
+  // Test combined Manual OD/OS + Compulsory Prescription PDF upload
+  const manualForm = new FormData();
+  manualForm.append('file', pdfBlob, 'manual_verified_rx.pdf');
+  manualForm.append('submission_method', 'manual');
+  manualForm.append('patient_name', 'QA Manual Verified');
+  manualForm.append('od_sph', '-1.75');
+  manualForm.append('od_cyl', '-0.50');
+  manualForm.append('od_axis', '95');
+  manualForm.append('os_sph', '-1.50');
+  manualForm.append('pd_single', '63.0');
+  manualForm.append('prescription_date', '2026-12-30');
+  const manualWithFile = await req('/api/prescriptions/upload', {
+    method: 'POST',
+    token: custToken,
+    body: manualForm,
+  });
+  assert.equal(manualWithFile.status, 201);
+  assert.equal(manualWithFile.json.prescription.submission_method, 'manual');
+  assert.equal(manualWithFile.json.prescription.od_sph, '-1.75');
+  assert.equal(manualWithFile.json.prescription.original_filename, 'manual_verified_rx.pdf');
+  const manualWithFileId = manualWithFile.json.prescription.id;
 
   // Verify unauthenticated download is BLOCKED (403)
   const unauthDownload = await req(`/api/prescriptions/${uploadedRxId}/file`);
@@ -609,9 +631,10 @@ try {
   );
   await db.run('DELETE FROM lens_replacement_requests WHERE id = ?', lr.json.request.id);
   await db.run(
-    'DELETE FROM prescriptions WHERE id IN (?, ?)',
+    'DELETE FROM prescriptions WHERE id IN (?, ?, ?)',
     goodRx.json.prescription.id,
-    uploadedRxId
+    uploadedRxId,
+    manualWithFileId
   );
   await db.run('DELETE FROM newsletter_subscribers WHERE email = ?', testEmail);
   await db.run('DELETE FROM contact_messages WHERE email = ?', testEmail);

@@ -85,21 +85,76 @@ router.post(
     try {
       const saved = savePrivatePrescriptionFile(req.file);
       const db = getDb();
+      const methodRaw = String(req.body?.submission_method || 'upload');
+      const submissionMethod = methodRaw === 'manual' ? 'manual' : 'upload';
       const patientName = sanitizeText(req.body?.patient_name || '', 120);
       const pdSingle = sanitizeText(req.body?.pd_single || '', 20);
+      const pdRight = sanitizeText(req.body?.pd_right || '', 20);
+      const pdLeft = sanitizeText(req.body?.pd_left || '', 20);
       const rxDate = sanitizeText(req.body?.prescription_date || '', 30);
       const notes = sanitizeText(req.body?.notes || '', 600);
+      const odSph = sanitizeText(req.body?.od_sph || '', 20);
+      const odCyl = sanitizeText(req.body?.od_cyl || '', 20);
+      const odAxis = sanitizeText(req.body?.od_axis || '', 10);
+      const odAdd = sanitizeText(req.body?.od_add || '', 20);
+      const osSph = sanitizeText(req.body?.os_sph || '', 20);
+      const osCyl = sanitizeText(req.body?.os_cyl || '', 20);
+      const osAxis = sanitizeText(req.body?.os_axis || '', 10);
+      const osAdd = sanitizeText(req.body?.os_add || '', 20);
+
+      if (submissionMethod === 'manual') {
+        const parsed = manualRxSchema.safeParse({
+          patient_name: patientName,
+          od_sph: odSph,
+          od_cyl: odCyl,
+          od_axis: odAxis,
+          od_add: odAdd,
+          os_sph: osSph,
+          os_cyl: osCyl,
+          os_axis: osAxis,
+          os_add: osAdd,
+          pd_single: pdSingle,
+          pd_right: pdRight,
+          pd_left: pdLeft,
+          prescription_date: rxDate || new Date().toISOString().slice(0, 10),
+          notes,
+        });
+        if (!parsed.success) {
+          return res.status(400).json({
+            error: parsed.error.issues[0]?.message || 'Invalid prescription measurements.',
+          });
+        }
+        if (odCyl && Number(odCyl) !== 0 && !odAxis) {
+          return res.status(400).json({ error: 'Right Eye (OD) AXIS is required when CYL is provided.' });
+        }
+        if (osCyl && Number(osCyl) !== 0 && !osAxis) {
+          return res.status(400).json({ error: 'Left Eye (OS) AXIS is required when CYL is provided.' });
+        }
+      }
 
       const info = await db.run(
         `INSERT INTO prescriptions (
           user_id, session_token, submission_method, status, patient_name,
-          pd_single, prescription_date, notes,
+          od_sph, od_cyl, od_axis, od_add,
+          os_sph, os_cyl, os_axis, os_add,
+          pd_single, pd_right, pd_left, prescription_date, notes,
           stored_filename, original_filename, mime_type, file_size_bytes, file_data_base64
-        ) VALUES (?, ?, 'upload', 'pending_review', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, 'pending_review', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         req.user?.id || null,
         req.sessionToken || '',
+        submissionMethod,
         patientName,
+        odSph,
+        odCyl,
+        odAxis,
+        odAdd,
+        osSph,
+        osCyl,
+        osAxis,
+        osAdd,
         pdSingle,
+        pdRight,
+        pdLeft,
         rxDate,
         notes,
         saved.storedFilename,
@@ -110,7 +165,10 @@ router.post(
       );
 
       const prescription = await db.get(
-        `SELECT id, submission_method, status, patient_name, pd_single, prescription_date,
+        `SELECT id, submission_method, status, patient_name,
+                od_sph, od_cyl, od_axis, od_add,
+                os_sph, os_cyl, os_axis, os_add,
+                pd_single, pd_right, pd_left, prescription_date,
                 original_filename, mime_type, file_size_bytes, created_at
          FROM prescriptions WHERE id = ?`,
         info.lastInsertRowid
