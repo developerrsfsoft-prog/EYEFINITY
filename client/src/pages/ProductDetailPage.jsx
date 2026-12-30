@@ -478,33 +478,14 @@ export default function ProductDetailPage() {
                           justifyContent: 'space-between',
                           gap: 8,
                           marginBottom: 8,
+                          flexWrap: 'wrap',
                         }}
                       >
                         <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.09em', textTransform: 'uppercase' }}>
                           Frame Size: <span style={{ color: 'var(--accent)' }}>{selectedSize}</span>
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => setSizeGuideOpen(true)}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
-                            background: '#ffffff',
-                            border: '1px solid var(--border-strong)',
-                            borderRadius: 999,
-                            padding: '2px 9px',
-                            fontSize: 11,
-                            fontWeight: 600,
-                            color: 'var(--ink)',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <Ruler size={11} color="var(--accent)" />
-                          Size Guide
-                        </button>
                       </div>
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
                         {visibleSizeSpecs.map((spec) => {
                           const isPicked = selectedSize === spec.key;
                           const isPrimary = recommendedSize === spec.key;
@@ -514,17 +495,17 @@ export default function ProductDetailPage() {
                               type="button"
                               onClick={() => setSelectedSize(spec.key)}
                               style={{
-                                padding: '5px 11px',
+                                padding: '6px 12px',
                                 borderRadius: 6,
                                 border: `1.5px solid ${isPicked ? 'var(--ink)' : 'var(--border)'}`,
                                 background: isPicked ? 'var(--ink)' : '#ffffff',
                                 color: isPicked ? '#ffffff' : 'var(--ink)',
-                                fontSize: 12,
+                                fontSize: 12.5,
                                 fontWeight: 700,
                                 cursor: 'pointer',
                                 display: 'inline-flex',
                                 alignItems: 'center',
-                                gap: 4,
+                                gap: 5,
                               }}
                               title={`${spec.label} (${spec.range})${isPrimary ? ' — Product Fit' : ''}`}
                             >
@@ -543,6 +524,32 @@ export default function ProductDetailPage() {
                           );
                         })}
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setSizeGuideOpen(true)}
+                        style={{
+                          width: '100%',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 8,
+                          background: '#0e4d45',
+                          color: '#ffffff',
+                          border: '1.5px solid #0e4d45',
+                          borderRadius: 7,
+                          padding: '8px 14px',
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          letterSpacing: '0.04em',
+                          cursor: 'pointer',
+                          boxShadow: '0 2px 8px rgba(14, 77, 69, 0.22)',
+                          transition: 'opacity 0.15s ease',
+                        }}
+                      >
+                        <Ruler size={15} color="#5eead4" />
+                        <span>View Frame Size Guide (mm) →</span>
+                      </button>
                     </div>
                   </div>
 
