@@ -1172,20 +1172,107 @@ button {
   font-weight: 500;
 }
 
+/* Desktop-only sticky PDP gallery (static on mobile so product content NEVER scrolls behind live camera!) */
+.pdp-media-sticky {
+  position: sticky;
+  top: 84px;
+}
+
+.tryon-action-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.tryon-action-bar .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 9px 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.tryon-action-bar .tryon-photo-toggle-btn {
+  flex: 0 0 auto;
+  padding: 9px 12px;
+}
+
+.tryon-finish-strip {
+  margin-top: 12px;
+  padding: 12px 14px;
+  background: var(--bg-ivory);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.tryon-finish-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--finish-cols, 4), minmax(0, 1fr));
+  gap: 9px;
+}
+
+.tryon-finish-card {
+  text-align: left;
+  padding: 7px;
+  border-radius: 6px;
+  background: #ffffff;
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+@media (max-width: 820px) {
+  .pdp-media-sticky {
+    position: static;
+    top: auto;
+  }
+  .pdp-main-grid {
+    gap: 20px !important;
+  }
+}
+
 @media (max-width: 640px) {
   .tryon-stage-box.is-live-tryon {
-    aspect-ratio: 3 / 4;
-    min-height: 390px;
-    max-height: 68dvh;
+    aspect-ratio: auto;
+    height: clamp(275px, 44dvh, 360px);
+    min-height: 275px;
   }
   .tryon-stage-box.is-compare.is-live-tryon {
-    aspect-ratio: 4 / 5;
-    min-height: 320px;
+    aspect-ratio: auto;
+    height: clamp(240px, 38dvh, 310px);
+    min-height: 240px;
   }
   .tryon-stage-topbar,
   .tryon-stage-captionbar {
-    padding: 7px 10px;
+    padding: 6px 10px;
     font-size: 10.5px;
+  }
+  .tryon-action-bar {
+    gap: 6px;
+  }
+  .tryon-action-bar .btn {
+    padding: 8px 6px;
+    font-size: 10.5px;
+    letter-spacing: 0.04em;
+  }
+  .tryon-finish-strip {
+    margin-top: 8px;
+    padding: 10px 10px;
+  }
+  /* Single-row horizontal swipeable swatch strip right under the live camera — ZERO vertical scrolling! */
+  .tryon-finish-grid {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+  }
+  .tryon-finish-card {
+    flex: 0 0 86px;
+    width: 86px;
+    padding: 5px;
+    scroll-snap-align: start;
   }
 }
 

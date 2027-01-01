@@ -338,9 +338,9 @@ export default function ProductDetailPage() {
             </Link>
           </div>
 
-          <div className="grid-2" style={{ gap: 36, alignItems: 'start' }}>
-            {/* Sticky Gallery + In-Place Virtual Try-On Stage so frame stays visible with zero scroll-back */}
-            <div style={{ position: 'sticky', top: 84 }}>
+          <div className="grid-2 pdp-main-grid" style={{ gap: 36, alignItems: 'start' }}>
+            {/* Desktop sticky gallery; static on mobile so specs NEVER scroll behind the live camera! */}
+            <div className="pdp-media-sticky">
               <InlineProductTryOn
                 key={product.id}
                 ref={tryOnRef}

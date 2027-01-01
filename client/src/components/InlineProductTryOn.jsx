@@ -294,6 +294,7 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
       setStatusNote(videoLandmarkerRef.current ? '' : 'Syncing AR fit...');
       setEngineState('active');
       startTrackingLoop();
+      stageTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
       // 2. Attach MediaPipe FaceLandmarker as soon as it is ready (~0.4-1.5s)
       arInitPromise
@@ -348,6 +349,7 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
       photoPoseRef.current = null;
       setStatusNote('Fitting frame...');
       setEngineState('photo_active');
+      stageTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       requestAnimationFrame(() => {
         renderCanvasFrame(sourceCanvas, prepared.width, prepared.height, null, false);
       });
@@ -422,7 +424,7 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
   const showingTryOnInMainBox = supportsTryOn && (isStageLive || isBusy);
 
   return (
-    <div ref={stageTopRef}>
+    <div ref={stageTopRef} style={{ scrollMarginTop: 74 }}>
       {/* Hidden video & file input */}
       <video ref={videoRef} playsInline muted style={{ display: 'none' }} />
       <input
@@ -433,23 +435,15 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
         onChange={handleUploadImage}
       />
 
-      {/* Slim, Immediately Visible Try-On Controls Bar DIRECTLY ABOVE the Main Product Image */}
+      {/* Slim, Single-Row Try-On Controls Bar DIRECTLY ABOVE the Main Stage */}
       {supportsTryOn && (
-        <div style={{ marginBottom: 10 }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              flexWrap: 'wrap',
-            }}
-          >
+        <div style={{ marginBottom: 8 }}>
+          <div className="tryon-action-bar">
             {engineState === 'active' ? (
               <button
                 type="button"
                 className="btn btn-outline btn-sm"
                 onClick={showProductPhotoView}
-                style={{ flex: 1, minWidth: 150 }}
               >
                 <CameraOff size={14} /> Stop Camera
               </button>
@@ -459,14 +453,13 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
                 className="btn btn-accent btn-sm"
                 onClick={handleStartCamera}
                 disabled={isBusy}
-                style={{ flex: 1, minWidth: 150 }}
               >
                 <Camera size={14} />
                 {engineState === 'requesting_camera'
                   ? 'Opening...'
                   : engineState === 'loading_model' && inputMode === 'camera'
                   ? 'Loading...'
-                  : 'Enable Live Camera'}
+                  : 'Live Camera'}
               </button>
             )}
 
@@ -477,29 +470,28 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
               onPointerDown={() => prewarmFaceLandmarker('IMAGE', true)}
               onClick={() => fileInputRef.current?.click()}
               disabled={isBusy}
-              style={{ flex: 1, minWidth: 140 }}
             >
               <Upload size={14} />
               {statusNote && inputMode === 'photo'
                 ? 'Fitting...'
                 : engineState === 'photo_active'
-                ? 'Change Image'
-                : 'Upload Image'}
+                ? 'Change Photo'
+                : 'Upload Photo'}
             </button>
 
             {isStageLive ? (
               <button
                 type="button"
-                className="btn btn-outline btn-sm"
+                className="btn btn-outline btn-sm tryon-photo-toggle-btn"
                 onClick={showProductPhotoView}
                 title="View studio product photo"
               >
-                Product Photo
+                Photo
               </button>
             ) : hasSavedPhoto ? (
               <button
                 type="button"
-                className="btn btn-primary btn-sm"
+                className="btn btn-primary btn-sm tryon-photo-toggle-btn"
                 onClick={resumeSavedPhoto}
                 title="Resume try-on with your saved photo"
               >
@@ -727,33 +719,24 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
         </div>
       )}
 
-      {/* Visual Finish & Color Selector Strip directly below the Main Image / Try-On Div */}
+      {/* Visual Finish & Color Selector Strip directly below the Main Image / Try-On Stage (always visible with ZERO scroll on mobile!) */}
       {product?.variants?.length > 0 && (
-        <div
-          className="card-box"
-          style={{
-            marginTop: 14,
-            padding: '14px 16px',
-            background: 'var(--bg-ivory)',
-            border: '1px solid var(--border)',
-            borderRadius: 6,
-          }}
-        >
+        <div className="card-box tryon-finish-strip">
           <div
             style={{
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
-              gap: 10,
+              gap: 8,
               flexWrap: 'wrap',
-              marginBottom: 12,
+              marginBottom: 9,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
               <span
                 style={{
-                  width: 11,
-                  height: 11,
+                  width: 10,
+                  height: 10,
                   borderRadius: '50%',
                   backgroundColor: selectedVariant?.color_hex || '#191C1F',
                   border: '1px solid rgba(17, 24, 28, 0.2)',
@@ -762,9 +745,9 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
               />
               <span
                 style={{
-                  fontSize: 11.5,
+                  fontSize: 11,
                   fontWeight: 600,
-                  letterSpacing: '0.1em',
+                  letterSpacing: '0.09em',
                   textTransform: 'uppercase',
                   color: 'var(--ink)',
                 }}
@@ -773,7 +756,7 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
               </span>
             </div>
 
-            <div className="swatches" style={{ gap: 7 }}>
+            <div className="swatches" style={{ gap: 6 }}>
               {product.variants.map((v) => (
                 <button
                   key={`dot-${v.id}`}
@@ -789,10 +772,9 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
           </div>
 
           <div
+            className="tryon-finish-grid"
             style={{
-              display: 'grid',
-              gridTemplateColumns: `repeat(${Math.min(4, product.variants.length)}, minmax(0, 1fr))`,
-              gap: 10,
+              '--finish-cols': Math.min(4, product.variants.length),
             }}
           >
             {product.variants.map((v) => {
@@ -801,17 +783,12 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
                 <button
                   key={v.id}
                   type="button"
+                  className="tryon-finish-card"
                   onClick={() => onSelectVariant?.(v)}
                   title={`Try ${v.color_name}`}
                   style={{
-                    textAlign: 'left',
-                    padding: 8,
-                    borderRadius: 6,
                     border: isSelected ? '2px solid var(--accent)' : '1px solid var(--border)',
-                    background: '#ffffff',
                     boxShadow: isSelected ? '0 4px 14px rgba(14, 77, 69, 0.12)' : 'none',
-                    cursor: 'pointer',
-                    transition: 'border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease',
                   }}
                 >
                   <div
@@ -821,7 +798,7 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
                       borderRadius: 4,
                       overflow: 'hidden',
                       background: '#ffffff',
-                      marginBottom: 7,
+                      marginBottom: 5,
                     }}
                   >
                     <VariantFrameImage
@@ -834,14 +811,14 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      gap: 6,
+                      gap: 5,
                       minWidth: 0,
                     }}
                   >
                     <span
                       style={{
-                        width: 10,
-                        height: 10,
+                        width: 9,
+                        height: 9,
                         borderRadius: '50%',
                         backgroundColor: v.color_hex,
                         border: '1px solid rgba(17, 24, 28, 0.18)',
@@ -850,7 +827,7 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
                     />
                     <span
                       style={{
-                        fontSize: 11.5,
+                        fontSize: 11,
                         fontWeight: isSelected ? 600 : 500,
                         color: isSelected ? 'var(--accent)' : 'var(--ink-body)',
                         whiteSpace: 'nowrap',
