@@ -268,10 +268,16 @@ function detectEnclosedLensHoles(data, fgMask, w, h, fgMinX, fgMaxX, fgMinY, fgM
  *  - Applies per-frame turntable de-tilt & true 3/4 horizontal de-foreshortening
  */
 function extractSymmetricFrontCanvas(img, cacheUrl, styleKey = 'square') {
-  const cacheKey = `${cacheUrl}|${styleKey}|v3`;
+  const isMobile =
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(
+      navigator.userAgent || ''
+    );
+  const cacheKey = `${cacheUrl}|${styleKey}|${isMobile ? 'm' : 'd'}|v3`;
   if (frontCanvasCache.has(cacheKey)) return frontCanvasCache.get(cacheKey);
 
-  const maxDim = 840;
+  // Use 560px on mobile (2.25x faster single-thread segmentation, still super sharp on phones) and 840px on desktop
+  const maxDim = isMobile ? 560 : 840;
   const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
   const w = Math.max(64, Math.round((img.naturalWidth || 840) * scale));
   const h = Math.max(64, Math.round((img.naturalHeight || 840) * scale));

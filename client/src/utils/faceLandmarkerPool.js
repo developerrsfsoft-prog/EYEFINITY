@@ -13,6 +13,13 @@ const landmarkerPromises = {
 };
 let prewarmScheduled = false;
 
+export function isMobileDevice() {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(
+    navigator.userAgent || ''
+  );
+}
+
 async function getVisionAndResolver() {
   if (!visionModulePromise) {
     visionModulePromise = import('@mediapipe/tasks-vision');
@@ -75,9 +82,11 @@ async function buildLandmarker(runningMode) {
       minTrackingConfidence: 0.45,
     });
 
-  // For single-photo IMAGE mode, XNNPACK SIMD CPU initializes in ~150ms (vs 1.5–2.5s GPU shader compile!)
-  // and runs face detection in ~25–45ms. For 60fps live VIDEO, prefer GPU first.
-  const delegates = runningMode === 'IMAGE' ? ['CPU', 'GPU'] : ['GPU', 'CPU'];
+  // Mobile GPUs (Android Chrome Adreno/Mali & mobile WebGL2) frequently stall 30-90s compiling
+  // MediaPipe GPU shaders. Using XNNPACK SIMD CPU first on mobile & IMAGE mode initializes in
+  // ~180-450ms reliably! Desktop VIDEO keeps GPU-first for 60fps tracking.
+  const mobile = isMobileDevice();
+  const delegates = runningMode === 'IMAGE' || mobile ? ['CPU', 'GPU'] : ['GPU', 'CPU'];
   let lastErr = null;
   for (const delegate of delegates) {
     try {
@@ -104,8 +113,9 @@ export function getFaceLandmarker(runningMode = 'IMAGE') {
 }
 
 /**
- * Silently warms up the WASM runtime & IMAGE FaceLandmarker during browser idle time
- * so clicking "Upload Image" responds near-instantaneously (<80ms).
+ * Silently warms up MediaPipe WASM + model bytes (and full landmarker on desktop).
+ * On mobile, pre-fetching ONLY the shared WASM + model bytes avoids allocating a wasted
+ * duplicate FaceLandmarker instance in mobile RAM before the user chooses Camera vs Upload!
  */
 export function prewarmFaceLandmarker(mode = 'IMAGE', immediate = false) {
   if (typeof window === 'undefined') return;
@@ -113,10 +123,17 @@ export function prewarmFaceLandmarker(mode = 'IMAGE', immediate = false) {
   if (!immediate && prewarmScheduled) return;
   prewarmScheduled = true;
 
+  const mobile = isMobileDevice();
   const start = () => {
-    getFaceLandmarker(mode).catch(() => {
-      prewarmScheduled = false;
-    });
+    if (mobile) {
+      Promise.all([getVisionAndResolver(), getModelBytes()]).catch(() => {
+        prewarmScheduled = false;
+      });
+    } else {
+      getFaceLandmarker(mode).catch(() => {
+        prewarmScheduled = false;
+      });
+    }
   };
 
   if (immediate) {
@@ -133,7 +150,7 @@ export function prewarmFaceLandmarker(mode = 'IMAGE', immediate = false) {
  * Returns a ready-to-render & ready-to-detect <canvas> in ~15-30ms with ZERO blocking
  * JPEG re-encode or double-decode on the hot path!
  */
-export async function preparePortraitForTryOn(file, maxDimension = 640, quality = 0.86) {
+export async function preparePortraitForTryOn(file, maxDimension = 960, quality = 0.88) {
   let bitmap = null;
   let objectUrl = null;
   try {
@@ -165,7 +182,8 @@ export async function preparePortraitForTryOn(file, maxDimension = 640, quality 
       natH = rawImg.naturalHeight || 480;
     }
 
-    const scale = Math.min(1, maxDimension / Math.max(natW, natH));
+    const effectiveMax = isMobileDevice() ? Math.min(maxDimension, 720) : maxDimension;
+    const scale = Math.min(1, effectiveMax / Math.max(natW, natH));
     const width = Math.max(1, Math.round(natW * scale));
     const height = Math.max(1, Math.round(natH * scale));
 
@@ -201,7 +219,6 @@ export async function preparePortraitForTryOn(file, maxDimension = 640, quality 
  */
 export async function compressImageFileForUpload(file, maxDimension = 1000, quality = 0.88) {
   if (!file || !file.type?.startsWith('image/')) return file;
-  // Already tiny (< 160 KB) — upload straight as-is
   if (file.size <= 160 * 1024) return file;
 
   let bitmap = null;
@@ -250,7 +267,6 @@ export async function compressImageFileForUpload(file, maxDimension = 1000, qual
     const outType = 'image/webp';
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, outType, quality));
     if (!blob || blob.size >= file.size) {
-      // Fallback to JPEG if browser lacks WebP encode or blob wasn't smaller
       const jpgBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
       if (!jpgBlob || jpgBlob.size >= file.size) return file;
       const baseName = file.name.replace(/\.[^.]+$/, '');

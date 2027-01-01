@@ -1117,6 +1117,78 @@ button {
   padding-right: 4px;
 }
 
+/* Unobstructed Responsive Try-On Stage & External Status Bars */
+.tryon-stage-box {
+  position: relative;
+  border-radius: 6px;
+  overflow: hidden;
+  aspect-ratio: 4 / 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: aspect-ratio 0.2s ease;
+}
+
+.tryon-stage-box.is-compare {
+  aspect-ratio: 4 / 3.6;
+}
+
+.tryon-stage-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: #0e151d;
+  color: #f8fafc;
+  border-radius: 6px 6px 0 0;
+  border: 1px solid var(--border-strong);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.tryon-stage-box.has-external-bars {
+  border-radius: 0;
+  border-top: none;
+  border-bottom: none;
+}
+
+.tryon-stage-captionbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: #131d27;
+  color: #e2e8f0;
+  border-radius: 0 0 6px 6px;
+  border: 1px solid var(--border-strong);
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+@media (max-width: 640px) {
+  .tryon-stage-box.is-live-tryon {
+    aspect-ratio: 3 / 4;
+    min-height: 390px;
+    max-height: 68dvh;
+  }
+  .tryon-stage-box.is-compare.is-live-tryon {
+    aspect-ratio: 4 / 5;
+    min-height: 320px;
+  }
+  .tryon-stage-topbar,
+  .tryon-stage-captionbar {
+    padding: 7px 10px;
+    font-size: 10.5px;
+  }
+}
+
 @media (max-width: 1024px) {
   .tryon-studio-layout {
     flex-direction: column;

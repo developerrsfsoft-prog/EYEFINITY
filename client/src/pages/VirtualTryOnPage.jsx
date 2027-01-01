@@ -31,6 +31,7 @@ import VariantFrameImage from '../components/VariantFrameImage';
 import SeoHead from '../components/SeoHead';
 import {
   getFaceLandmarker,
+  isMobileDevice,
   preparePortraitForTryOn,
   prewarmFaceLandmarker,
 } from '../utils/faceLandmarkerPool';
@@ -124,6 +125,8 @@ export default function VirtualTryOnPage() {
   const rafRef = useRef(null);
   const smoothPoseRef = useRef(null);
   const lastHudUpdateRef = useRef(0);
+  const lastDetectRef = useRef(0);
+  const cameraSessionIdRef = useRef(0);
   const fileInputRef = useRef(null);
 
   const stateRef = useRef({});
@@ -164,6 +167,7 @@ export default function VirtualTryOnPage() {
   }, []);
 
   const stopCamera = useCallback(() => {
+    cameraSessionIdRef.current += 1;
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -176,6 +180,7 @@ export default function VirtualTryOnPage() {
       videoRef.current.srcObject = null;
     }
     smoothPoseRef.current = null;
+    lastDetectRef.current = 0;
     setEngineState('idle');
     setTelemetry((t) => ({ ...t, faceDetected: false }));
   }, []);
@@ -294,11 +299,14 @@ export default function VirtualTryOnPage() {
   ]);
 
   const startTrackingLoop = useCallback(() => {
+    const mobile = isMobileDevice();
+    const minDetectGapMs = mobile ? 48 : 0;
+
     const loop = (now) => {
       const video = videoRef.current;
       const landmarker = videoLandmarkerRef.current;
 
-      if (!video || !landmarker || video.readyState < 2) {
+      if (!video || video.readyState < 2) {
         rafRef.current = requestAnimationFrame(loop);
         return;
       }
@@ -306,19 +314,21 @@ export default function VirtualTryOnPage() {
       const vw = video.videoWidth || 640;
       const vh = video.videoHeight || 480;
 
-      let detectedPose = null;
-      try {
-        const result = landmarker.detectForVideo(video, now);
-        if (result?.faceLandmarks?.length > 0) {
-          detectedPose = computeFacePose(result.faceLandmarks[0], vw, vh, true);
+      if (landmarker && (!minDetectGapMs || now - lastDetectRef.current >= minDetectGapMs)) {
+        lastDetectRef.current = now;
+        let detectedPose = null;
+        try {
+          const result = landmarker.detectForVideo(video, now);
+          if (result?.faceLandmarks?.length > 0) {
+            detectedPose = computeFacePose(result.faceLandmarks[0], vw, vh, true);
+          }
+        } catch {
+          // Ignore single dropped video frame
         }
-      } catch {
-        // Ignore single dropped video frame
+        smoothPoseRef.current = smoothFacePose(smoothPoseRef.current, detectedPose);
       }
 
-      smoothPoseRef.current = smoothFacePose(smoothPoseRef.current, detectedPose);
       const pose = smoothPoseRef.current;
-
       renderFramePair(video, vw, vh, pose, true);
 
       if (now - lastHudUpdateRef.current > 150) {
@@ -338,6 +348,8 @@ export default function VirtualTryOnPage() {
   }, [renderFramePair]);
 
   const handleStartCamera = async () => {
+    stopCamera();
+    const sessionId = cameraSessionIdRef.current;
     setErrorMessage('');
     setInputMode('camera');
     photoImgRef.current = null;
@@ -353,24 +365,33 @@ export default function VirtualTryOnPage() {
 
     try {
       setEngineState('requesting_camera');
-      setStatusNote('Opening camera & initializing on-device AR tracking...');
+      setStatusNote('Opening camera...');
 
-      const [landmarker, stream] = await Promise.all([
+      const mobile = isMobileDevice();
+
+      // Start MediaPipe + frame sprite asynchronously so live camera video opens in < 1 second!
+      const arInitPromise = Promise.all([
         getFaceLandmarker('VIDEO'),
-        navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: 'user',
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-          audio: false,
-        }),
         stateRef.current.frameA
           ? preloadEyewearSprite(stateRef.current.frameA, stateRef.current.variantA).catch(() => {})
           : Promise.resolve(),
       ]);
 
-      videoLandmarkerRef.current = landmarker;
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: 'user',
+          width: { ideal: mobile ? 640 : 1280 },
+          height: { ideal: mobile ? 480 : 720 },
+          frameRate: { ideal: 30, max: 30 },
+        },
+        audio: false,
+      });
+
+      if (cameraSessionIdRef.current !== sessionId) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
       streamRef.current = stream;
       const video = videoRef.current;
       if (video) {
@@ -378,13 +399,27 @@ export default function VirtualTryOnPage() {
         await new Promise((resolve) => {
           if (video.readyState >= 1) return resolve();
           video.onloadedmetadata = () => resolve();
-          setTimeout(resolve, 900);
+          setTimeout(resolve, 600);
         });
         await video.play();
       }
-      setStatusNote('');
+
+      if (cameraSessionIdRef.current !== sessionId) return;
+
+      setStatusNote(videoLandmarkerRef.current ? '' : 'Syncing AR fit...');
       setEngineState('active');
       startTrackingLoop();
+
+      arInitPromise
+        .then(([landmarker]) => {
+          if (cameraSessionIdRef.current !== sessionId) return;
+          videoLandmarkerRef.current = landmarker;
+          setStatusNote('');
+        })
+        .catch(() => {
+          if (cameraSessionIdRef.current !== sessionId) return;
+          setStatusNote('');
+        });
     } catch (err) {
       stopCamera();
       setEngineState('error');
@@ -1071,166 +1106,47 @@ export default function VirtualTryOnPage() {
                 className={viewMode === 'compare' ? 'grid-2' : undefined}
                 style={{ gap: 12, marginBottom: 14 }}
               >
-                <div
-                  style={{
-                    position: 'relative',
-                    background: '#0e151d',
-                    borderRadius: 10,
-                    overflow: 'hidden',
-                    aspectRatio: viewMode === 'compare' ? '4 / 3.6' : '4 / 3',
-                    border: '1px solid var(--border-strong)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <canvas
-                    ref={canvasPrimaryRef}
-                    style={{
-                      width: '100%',
-                      height: '100%',
-                      objectFit: 'cover',
-                      display: isStageLive ? 'block' : 'none',
-                    }}
-                  />
-
-                  {!isStageLive && (
-                    <div style={{ textAlign: 'center', color: '#fff', padding: 24, maxWidth: 460 }}>
-                      <Camera size={42} strokeWidth={1.3} style={{ margin: '0 auto 12px', color: '#5eead4' }} />
-                      <h2 className="h-card" style={{ color: '#fff', fontSize: '1.55rem', marginBottom: 8 }}>
-                        Real-Time AR Virtual Try-On
-                      </h2>
-                      <p style={{ fontSize: 13.5, color: 'rgba(255,255,255,0.78)', marginBottom: 20 }}>
-                        {statusNote ||
-                          `Enable your live camera for 60fps 3D tracked fitting of ${
-                            frameA?.name || 'EYEFINITY frames'
-                          }, or try instantly on our bare-face studio model.`}
-                      </p>
-                      <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          className="btn btn-white btn-sm"
-                          onClick={handleStartCamera}
-                          disabled={engineState === 'loading_model' || engineState === 'requesting_camera'}
-                        >
-                          <Camera size={14} />
-                          {engineState === 'loading_model'
-                            ? 'Loading AR...'
-                            : engineState === 'requesting_camera'
-                            ? 'Allow Camera...'
-                            : 'Enable Live Camera'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-dark-outline btn-sm"
-                          onClick={() => runPhotoTryOn(STUDIO_MODELS[0].src, STUDIO_MODELS[0].id)}
-                          disabled={engineState === 'loading_model'}
-                        >
-                          <ImageIcon size={14} /> Studio Models (4)
-                        </button>
-                        {!phoneSessionToken ? (
-                          <button
-                            type="button"
-                            className="btn btn-dark-outline btn-sm"
-                            onClick={handleOpenQrModal}
-                            disabled={engineState === 'loading_model'}
-                          >
-                            <QrCode size={14} /> Scan QR on Phone
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="btn btn-white btn-sm"
-                            onClick={() => phoneCameraInputRef.current?.click()}
-                            disabled={engineState === 'loading_model'}
-                          >
-                            <Smartphone size={14} /> Phone Camera Selfie
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-dark-outline btn-sm"
-                          onClick={() => fileInputRef.current?.click()}
-                          disabled={engineState === 'loading_model'}
-                        >
-                          <Upload size={14} /> Upload Selfie
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
+                <div>
                   {isStageLive && (
-                    <>
-                      <div
-                        style={{
-                          position: 'absolute',
-                          top: 10,
-                          left: 10,
-                          right: 10,
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          gap: 6,
-                          flexWrap: 'wrap',
-                        }}
-                      >
-                        <span className="tryon-hud-pill">
-                          <span
-                            style={{
-                              width: 7,
-                              height: 7,
-                              borderRadius: '50%',
-                              background: telemetry.faceDetected ? '#2dd4bf' : '#f59e0b',
-                            }}
-                          />
-                          {inputMode === 'camera'
+                    <div className="tryon-stage-topbar">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                        <span
+                          style={{
+                            width: 8,
+                            height: 8,
+                            borderRadius: '50%',
+                            background: telemetry.faceDetected ? '#2dd4bf' : '#f59e0b',
+                            flexShrink: 0,
+                          }}
+                        />
+                        <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {statusNote
+                            ? statusNote.toUpperCase()
+                            : inputMode === 'camera'
                             ? 'LIVE 3D AR CAMERA'
                             : activeModelId === 'phone'
                             ? 'PHONE QR SELFIE SYNCED'
                             : 'AR STUDIO FIT'}
                         </span>
-                        <span className="tryon-hud-pill">
-                          PD ~{telemetry.estPdMm}mm • {telemetry.fitTier.toUpperCase()}
-                        </span>
                       </div>
-
-                      <div
-                        style={{
-                          position: 'absolute',
-                          left: 10,
-                          right: 10,
-                          bottom: 10,
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: 6,
-                          flexWrap: 'wrap',
-                        }}
-                      >
-                        <span className="tryon-hud-pill">
-                          {viewMode === 'split_bare' ? 'BARE | ' : viewMode === 'compare' ? 'A: ' : ''}
-                          {frameA?.name} — {variantA?.color_name || 'Default'}
-                        </span>
-                      </div>
-                    </>
+                      <span style={{ color: '#99f6e4', flexShrink: 0 }}>
+                        PD ~{telemetry.estPdMm}mm • {telemetry.fitTier.toUpperCase()}
+                      </span>
+                    </div>
                   )}
-                </div>
 
-                {viewMode === 'compare' && (
                   <div
+                    className={`tryon-stage-box ${viewMode === 'compare' ? 'is-compare' : ''} ${
+                      isStageLive ? 'is-live-tryon has-external-bars' : ''
+                    }`}
                     style={{
-                      position: 'relative',
                       background: '#0e151d',
-                      borderRadius: 10,
-                      overflow: 'hidden',
-                      aspectRatio: '4 / 3.6',
+                      borderRadius: isStageLive ? 0 : 10,
                       border: '1px solid var(--border-strong)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
                     }}
                   >
                     <canvas
-                      ref={canvasCompareRef}
+                      ref={canvasPrimaryRef}
                       style={{
                         width: '100%',
                         height: '100%',
@@ -1238,19 +1154,124 @@ export default function VirtualTryOnPage() {
                         display: isStageLive ? 'block' : 'none',
                       }}
                     />
+
                     {!isStageLive && (
-                      <div style={{ textAlign: 'center', color: 'rgba(255,255,255,0.75)', padding: 20 }}>
-                        <Columns2 size={32} style={{ marginBottom: 8, color: '#5eead4' }} />
-                        <div style={{ fontSize: 13 }}>Comparison Panel B</div>
-                        <div style={{ fontSize: 12, marginTop: 4 }}>
-                          <strong>{frameB?.name}</strong>
+                      <div style={{ textAlign: 'center', color: '#fff', padding: 24, maxWidth: 460 }}>
+                        <Camera size={42} strokeWidth={1.3} style={{ margin: '0 auto 12px', color: '#5eead4' }} />
+                        <h2 className="h-card" style={{ color: '#fff', fontSize: '1.55rem', marginBottom: 8 }}>
+                          Real-Time AR Virtual Try-On
+                        </h2>
+                        <p style={{ fontSize: 13.5, color: 'rgba(255,255,255,0.78)', marginBottom: 20 }}>
+                          {statusNote ||
+                            `Enable your live camera for 3D tracked fitting of ${
+                              frameA?.name || 'EYEFINITY frames'
+                            }, or try instantly on our bare-face studio model.`}
+                        </p>
+                        <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-white btn-sm"
+                            onClick={handleStartCamera}
+                            disabled={engineState === 'loading_model' || engineState === 'requesting_camera'}
+                          >
+                            <Camera size={14} />
+                            {engineState === 'loading_model'
+                              ? 'Loading AR...'
+                              : engineState === 'requesting_camera'
+                              ? 'Opening...'
+                              : 'Enable Live Camera'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-dark-outline btn-sm"
+                            onClick={() => runPhotoTryOn(STUDIO_MODELS[0].src, STUDIO_MODELS[0].id)}
+                            disabled={engineState === 'loading_model'}
+                          >
+                            <ImageIcon size={14} /> Studio Models (4)
+                          </button>
+                          {!phoneSessionToken ? (
+                            <button
+                              type="button"
+                              className="btn btn-dark-outline btn-sm"
+                              onClick={handleOpenQrModal}
+                              disabled={engineState === 'loading_model'}
+                            >
+                              <QrCode size={14} /> Scan QR on Phone
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-white btn-sm"
+                              onClick={() => phoneCameraInputRef.current?.click()}
+                              disabled={engineState === 'loading_model'}
+                            >
+                              <Smartphone size={14} /> Phone Camera Selfie
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-dark-outline btn-sm"
+                            onClick={() => fileInputRef.current?.click()}
+                            disabled={engineState === 'loading_model'}
+                          >
+                            <Upload size={14} /> Upload Selfie
+                          </button>
                         </div>
                       </div>
                     )}
+                  </div>
+
+                  {isStageLive && (
+                    <div className="tryon-stage-captionbar">
+                      <span>
+                        {viewMode === 'split_bare' ? 'BARE | ' : viewMode === 'compare' ? 'A: ' : ''}
+                        {frameA?.name} — <strong>{variantA?.color_name || 'Default'}</strong>
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {viewMode === 'compare' && (
+                  <div>
                     {isStageLive && (
-                      <div style={{ position: 'absolute', left: 10, bottom: 10 }}>
-                        <span className="tryon-hud-pill">
-                          B: {frameB?.name} — {variantB?.color_name || 'Default'}
+                      <div className="tryon-stage-topbar">
+                        <span>COMPARISON PANEL B</span>
+                        <span style={{ color: '#99f6e4' }}>SIDE-BY-SIDE</span>
+                      </div>
+                    )}
+                    <div
+                      className={`tryon-stage-box is-compare ${
+                        isStageLive ? 'is-live-tryon has-external-bars' : ''
+                      }`}
+                      style={{
+                        background: '#0e151d',
+                        borderRadius: isStageLive ? 0 : 10,
+                        border: '1px solid var(--border-strong)',
+                      }}
+                    >
+                      <canvas
+                        ref={canvasCompareRef}
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          objectFit: 'cover',
+                          display: isStageLive ? 'block' : 'none',
+                        }}
+                      />
+                      {!isStageLive && (
+                        <div style={{ textAlign: 'center', color: 'rgba(255,255,255,0.75)', padding: 20 }}>
+                          <Columns2 size={32} style={{ marginBottom: 8, color: '#5eead4' }} />
+                          <div style={{ fontSize: 13 }}>Comparison Panel B</div>
+                          <div style={{ fontSize: 12, marginTop: 4 }}>
+                            <strong>{frameB?.name}</strong>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    {isStageLive && (
+                      <div className="tryon-stage-captionbar">
+                        <span>
+                          B: {frameB?.name} — <strong>{variantB?.color_name || 'Default'}</strong>
                         </span>
                       </div>
                     )}

@@ -13,6 +13,7 @@ import {
 } from '../utils/tryOnSessionStore';
 import {
   getFaceLandmarker,
+  isMobileDevice,
   preparePortraitForTryOn,
   prewarmFaceLandmarker,
 } from '../utils/faceLandmarkerPool';
@@ -61,6 +62,8 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
   const rafRef = useRef(null);
   const smoothPoseRef = useRef(null);
   const lastHudUpdateRef = useRef(0);
+  const lastDetectRef = useRef(0);
+  const cameraSessionIdRef = useRef(0);
   const photoImgRef = useRef(initialSaved?.img || null);
   const photoPoseRef = useRef(initialSaved?.pose || null);
 
@@ -75,6 +78,7 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
   }, [supportsTryOn]);
 
   const stopCamera = useCallback(() => {
+    cameraSessionIdRef.current += 1;
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -87,6 +91,7 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
       videoRef.current.srcObject = null;
     }
     smoothPoseRef.current = null;
+    lastDetectRef.current = 0;
   }, []);
 
   // Switch back to studio product photo while KEEPING the saved selfie ready to resume in 1 click
@@ -178,11 +183,14 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
   }, [engineState, product, selectedVariant, lensPreview, supportsTryOn, renderCanvasFrame]);
 
   const startTrackingLoop = useCallback(() => {
+    const mobile = isMobileDevice();
+    const minDetectGapMs = mobile ? 48 : 0;
+
     const loop = (now) => {
       const video = videoRef.current;
       const landmarker = videoLandmarkerRef.current;
 
-      if (!video || !landmarker || video.readyState < 2) {
+      if (!video || video.readyState < 2) {
         rafRef.current = requestAnimationFrame(loop);
         return;
       }
@@ -190,19 +198,22 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
       const vw = video.videoWidth || 640;
       const vh = video.videoHeight || 480;
 
-      let detectedPose = null;
-      try {
-        const result = landmarker.detectForVideo(video, now);
-        if (result?.faceLandmarks?.length > 0) {
-          detectedPose = computeFacePose(result.faceLandmarks[0], vw, vh, true);
+      // Run MediaPipe face tracking once loaded (throttled gently on mobile for silky smooth FPS)
+      if (landmarker && (!minDetectGapMs || now - lastDetectRef.current >= minDetectGapMs)) {
+        lastDetectRef.current = now;
+        let detectedPose = null;
+        try {
+          const result = landmarker.detectForVideo(video, now);
+          if (result?.faceLandmarks?.length > 0) {
+            detectedPose = computeFacePose(result.faceLandmarks[0], vw, vh, true);
+          }
+        } catch {
+          // Ignore single dropped video frame
         }
-      } catch {
-        // Ignore single dropped video frame
+        smoothPoseRef.current = smoothFacePose(smoothPoseRef.current, detectedPose);
       }
 
-      smoothPoseRef.current = smoothFacePose(smoothPoseRef.current, detectedPose);
       const pose = smoothPoseRef.current;
-
       renderCanvasFrame(video, vw, vh, pose, true);
 
       if (now - lastHudUpdateRef.current > 180) {
@@ -221,6 +232,7 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
 
   const handleStartCamera = useCallback(async () => {
     stopCamera();
+    const sessionId = cameraSessionIdRef.current;
     setErrorMessage('');
     setInputMode('camera');
 
@@ -234,15 +246,13 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
 
     try {
       setEngineState('requesting_camera');
-      setStatusNote('Opening camera & initializing AR tracking...');
+      setStatusNote('Opening camera...');
 
-      // Parallelize camera permission/stream + singleton MediaPipe landmarker + frame sprite
-      const [landmarker, stream] = await Promise.all([
+      const mobile = isMobileDevice();
+
+      // Kick off MediaPipe VIDEO landmarker + eyewear sprite in the background WITHOUT blocking camera open!
+      const arInitPromise = Promise.all([
         getFaceLandmarker('VIDEO'),
-        navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 720 } },
-          audio: false,
-        }),
         preloadEyewearSprite(
           stateRef.current.product,
           stateRef.current.selectedVariant,
@@ -250,7 +260,22 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
         ).catch(() => {}),
       ]);
 
-      videoLandmarkerRef.current = landmarker;
+      // 1. Open front camera IMMEDIATELY (~0.3-0.7s on mobile & desktop!)
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: 'user',
+          width: { ideal: mobile ? 640 : 960 },
+          height: { ideal: mobile ? 480 : 720 },
+          frameRate: { ideal: 30, max: 30 },
+        },
+        audio: false,
+      });
+
+      if (cameraSessionIdRef.current !== sessionId) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
       streamRef.current = stream;
       const video = videoRef.current;
       if (video) {
@@ -258,13 +283,29 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
         await new Promise((resolve) => {
           if (video.readyState >= 1) return resolve();
           video.onloadedmetadata = () => resolve();
-          setTimeout(resolve, 900);
+          setTimeout(resolve, 600);
         });
         await video.play();
       }
-      setStatusNote('');
+
+      if (cameraSessionIdRef.current !== sessionId) return;
+
+      // Show LIVE camera video on stage IMMEDIATELY while AR tracking finishes attaching!
+      setStatusNote(videoLandmarkerRef.current ? '' : 'Syncing AR fit...');
       setEngineState('active');
       startTrackingLoop();
+
+      // 2. Attach MediaPipe FaceLandmarker as soon as it is ready (~0.4-1.5s)
+      arInitPromise
+        .then(([landmarker]) => {
+          if (cameraSessionIdRef.current !== sessionId) return;
+          videoLandmarkerRef.current = landmarker;
+          setStatusNote('');
+        })
+        .catch(() => {
+          if (cameraSessionIdRef.current !== sessionId) return;
+          setStatusNote('');
+        });
     } catch (err) {
       stopCamera();
       setEngineState('error');
@@ -487,20 +528,66 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
         </div>
       )}
 
-      {/* MAIN 4/3 STAGE: Shows Product Image by default, OR Live Camera / Uploaded Photo Try-On directly in-place */}
+      {/* External Top Status Bar when Live Camera / Photo Try-On is active (ZERO text covering the face!) */}
+      {isStageLive && (
+        <div className="tryon-stage-topbar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: '50%',
+                background: telemetry.faceDetected ? '#2dd4bf' : '#f59e0b',
+                flexShrink: 0,
+              }}
+            />
+            <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {statusNote
+                ? statusNote.toUpperCase()
+                : inputMode === 'camera'
+                ? 'LIVE CAMERA TRY-ON'
+                : 'PHOTO TRY-ON'}
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            <span style={{ color: '#99f6e4', fontWeight: 600 }}>
+              PD ~{telemetry.estPdMm}mm • {telemetry.fitTier.toUpperCase()}
+            </span>
+            <button
+              type="button"
+              onClick={showProductPhotoView}
+              title="Back to product photo"
+              aria-label="Close try-on and view product photo"
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: '50%',
+                border: '1px solid rgba(255,255,255,0.28)',
+                background: 'rgba(255, 255, 255, 0.1)',
+                color: '#fff',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+              }}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* MAIN STAGE: Clean, 100% unobstructed face view (larger 3:4 portrait on mobile when Try-On is active!) */}
       <div
+        className={`tryon-stage-box ${isStageLive ? 'is-live-tryon has-external-bars' : ''}`}
         style={{
-          position: 'relative',
           background: showingTryOnInMainBox ? '#0e151d' : 'var(--bg-card-img)',
-          border: showingTryOnInMainBox
+          border: isStageLive
+            ? '1px solid var(--border-strong)'
+            : showingTryOnInMainBox
             ? '1px solid var(--border-strong)'
             : '1px solid var(--border)',
-          borderRadius: 6,
-          overflow: 'hidden',
-          aspectRatio: '4 / 3',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
         }}
       >
         {!showingTryOnInMainBox && (
@@ -513,13 +600,13 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
           />
         )}
 
-        {/* Live Optical Lens Preview Indicator & Photochromic Indoor/Outdoor Toggle */}
-        {lensPreview && lensPreview !== 'none' && !isBusy && (
+        {/* Studio-mode lens badge (when viewing product photo only — during Try-On it lives in the external caption bar!) */}
+        {lensPreview && lensPreview !== 'none' && !showingTryOnInMainBox && (
           <div
             style={{
               position: 'absolute',
               right: 10,
-              ...(isStageLive ? { top: 46 } : { bottom: 10 }),
+              bottom: 10,
               zIndex: 4,
               display: 'flex',
               alignItems: 'center',
@@ -580,75 +667,65 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
               size={30}
               style={{ margin: '0 auto 10px', color: '#5eead4', display: 'block' }}
             />
-            {statusNote || 'Starting AR Virtual Try-On...'}
+            {statusNote || 'Opening camera...'}
           </div>
         )}
+      </div>
 
-        {isStageLive && (
-          <>
-            <div
-              style={{
-                position: 'absolute',
-                top: 10,
-                left: 10,
-                right: 10,
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: 8,
-              }}
-            >
-              <span className="tryon-hud-pill" style={{ fontSize: 10.5 }}>
-                <span
-                  style={{
-                    width: 7,
-                    height: 7,
-                    borderRadius: '50%',
-                    background: telemetry.faceDetected ? '#2dd4bf' : '#f59e0b',
-                  }}
-                />
-                {statusNote
-                  ? statusNote.toUpperCase()
-                  : inputMode === 'camera'
-                  ? 'LIVE CAMERA TRY-ON'
-                  : 'PHOTO TRY-ON'}
-              </span>
+      {/* External Bottom Caption & Lens Bar when Live Try-On is active (keeps the face 100% clear!) */}
+      {isStageLive && (
+        <div className="tryon-stage-captionbar">
+          <span
+            style={{
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              minWidth: 0,
+            }}
+          >
+            {product?.name} — <strong>{selectedVariant?.color_name || 'Default'}</strong>
+          </span>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span className="tryon-hud-pill" style={{ fontSize: 10.5 }}>
-                  PD ~{telemetry.estPdMm}mm • {telemetry.fitTier.toUpperCase()}
-                </span>
+          {lensPreview && lensPreview !== 'none' && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              {isPhotochromic && (
                 <button
                   type="button"
-                  onClick={showProductPhotoView}
-                  title="Switch to product photo"
-                  aria-label="View product photo"
+                  onClick={onTogglePhotochromic}
                   style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: '50%',
-                    border: '1px solid rgba(255,255,255,0.28)',
-                    background: 'rgba(14, 21, 29, 0.78)',
-                    color: '#fff',
+                    padding: '4px 9px',
+                    borderRadius: 999,
+                    border: '1px solid rgba(255,255,255,0.24)',
+                    background: photochromicDark ? 'rgba(255,255,255,0.12)' : '#ffffff',
+                    color: photochromicDark ? '#ffffff' : '#11181c',
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: 'pointer',
+                    gap: 4,
                   }}
                 >
-                  <X size={14} />
+                  <Sun size={11} />
+                  {photochromicDark ? 'Outdoor UV' : 'Indoor Clear'}
                 </button>
-              </div>
-            </div>
-
-            <div style={{ position: 'absolute', left: 10, bottom: 10 }}>
-              <span className="tryon-hud-pill" style={{ fontSize: 10.5 }}>
-                {product?.name} — {selectedVariant?.color_name || 'Default'}
+              )}
+              <span
+                style={{
+                  padding: '3px 8px',
+                  borderRadius: 999,
+                  background: 'rgba(14, 77, 69, 0.92)',
+                  color: '#ffffff',
+                  fontSize: 10.5,
+                  fontWeight: 600,
+                }}
+              >
+                LENS: {lensLabel || lensPreview}
               </span>
             </div>
-          </>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {/* Visual Finish & Color Selector Strip directly below the Main Image / Try-On Div */}
       {product?.variants?.length > 0 && (
