@@ -452,7 +452,6 @@ export default function VariantFrameImage({
   }, [src, variant?.id, variant?.image_url, variant?.color_hex, variant?.is_default, lensPreview]);
 
   const safeImgSrc = resolvedSrc || src || '/assets/tryon/front-rectangle.jpg';
-  const isUploadedRealPhoto = String(safeImgSrc).includes('/assets/products/');
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', background: '#ffffff' }}>
@@ -467,8 +466,9 @@ export default function VariantFrameImage({
         style={{
           width: '100%',
           height: '100%',
-          objectFit: isUploadedRealPhoto ? 'contain' : 'cover',
-          padding: isUploadedRealPhoto ? 6 : 0,
+          objectFit: 'cover',
+          objectPosition: 'center',
+          padding: 0,
           transition: 'opacity 0.2s ease, transform 0.5s ease',
           ...style,
         }}

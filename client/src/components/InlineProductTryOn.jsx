@@ -300,8 +300,8 @@ const InlineProductTryOn = forwardRef(function InlineProductTryOn(
         stateRef.current.lensPreview
       ).catch(() => {});
 
-      // 1. Hardware-accelerated decode & 640px downscale (~15–25ms) -> INSTANT preview on stage!
-      const prepared = await preparePortraitForTryOn(file, 640, 0.86);
+      // 1. Hardware-accelerated decode & 960px crisp downscale (~20ms) -> INSTANT HD preview on stage!
+      const prepared = await preparePortraitForTryOn(file, 960, 0.88);
       const sourceCanvas = prepared.canvas;
       photoImgRef.current = sourceCanvas;
       photoPoseRef.current = null;

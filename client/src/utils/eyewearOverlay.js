@@ -2,14 +2,20 @@
  * Photorealistic Real-Time AR Eyewear Engine driven by MediaPipe 468-Point Face Landmarks.
  *
  * Uses EACH SELECTED PRODUCT'S OWN REAL STUDIO PHOTOGRAPH (/assets/products/* or uploaded media):
- *  - Automatically detects whether the photo is already a 0° front view or a 3/4 angled studio shot.
- *  - For 3/4 angled studio shots, cleanly isolates the unobstructed viewer-right front half
- *    (zero open side temples, zero back-temple overlap, zero corner stickers), gently levels
- *    turntable tilt, and mirrors symmetrically across the nose bridge to produce an exact 0°
- *    front-elevation transparent RGBA sprite of THAT EXACT FRAME!
- *  - Preserves 100% real frame colors, crystal translucent acetate, gradients, metallic hinges,
- *    and polarized sun lenses on the default finish, and supports frame-only color swatch tinting
- *    plus live optical lens coating / photochromic previews.
+ *  - High-resolution (840px) enclosed lens-hole segmentation locates the exact left/right lens
+ *    cavities, nasal bridge centerline, outer rim thickness, and browline tilt directly from the
+ *    real product photo.
+ *  - For 3/4 angled studio shots:
+ *      1. Cleanly isolates the unobstructed closer front half (zero side temples, zero floating
+ *         back-temple arcs, zero corner badges).
+ *      2. Trims the protruding 3/4 interior nasal depth-wall / side-bevel overhang down to true
+ *         front-facing rim thickness so the mirrored bridge never looks chunky or doubled.
+ *      3. Applies accurate per-frame turntable de-tilt and true 3/4 horizontal de-foreshortening
+ *         calibrated to authentic optical proportions.
+ *  - Un-mattes white-studio border anti-aliasing (zero chalky cutout halo on skin), preserves 3D
+ *    acetate/metal specular bevel highlights across ALL finishes (including Matte Black), renders
+ *    realistic curved optical glass reflections inside ONLY the enclosed lens openings, and adapts
+ *    exposure & warm-skin ambient occlusion shadows to the live face lighting.
  */
 
 import { getLensPreviewStyle } from './lensPackages';
@@ -63,6 +69,10 @@ function smoothstep(edge0, edge1, x) {
   return t * t * (3 - 2 * t);
 }
 
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
 function loadBaseImage(url) {
   if (rawImageCache.has(url)) return rawImageCache.get(url);
   const promise = new Promise((resolve, reject) => {
@@ -85,7 +95,7 @@ function loadBaseImage(url) {
  *  2. Fallback to curated 0° studio front silhouette by style key
  */
 function resolveTryOnAsset(frame, variant = null) {
-  const styleKey = frame?.tryon_style_key || 'rectangle';
+  const styleKey = frame?.tryon_style_key || frame?.shape_slug || 'rectangle';
   const fallbackUrl = FRONT_ASSET_MAP[styleKey] || FRONT_ASSET_MAP.rectangle;
   const candidate = variant?.image_url || frame?.primary_image || frame?.images?.[0]?.image_url || '';
   const isRealProductPhoto =
@@ -103,17 +113,168 @@ function resolveTryOnAsset(frame, variant = null) {
 }
 
 /**
- * Extracts a clean, 0° straight-on symmetrical white-background front elevation canvas
- * directly from a 3/4 angled studio eyewear photograph (eliminating side temples, back-temple
- * arcs, and corner badges). If the image is already a symmetric 0° front view, returns it directly.
+ * Returns natural front-elevation W/H aspect ratio range for a given frame silhouette
+ * so 3/4 horizontal de-foreshortening always lands in sleek, authentic optical proportions.
  */
-function extractSymmetricFrontCanvas(img, cacheUrl) {
-  if (frontCanvasCache.has(cacheUrl)) return frontCanvasCache.get(cacheUrl);
+function getTargetAspectRange(styleKey) {
+  const s = String(styleKey || '').toLowerCase();
+  if (s.includes('rect') || s.includes('rimless')) {
+    return { min: 2.82, ideal: 3.02, max: 3.35 };
+  }
+  if (s.includes('round') || s.includes('oval') || s.includes('aviator') || s.includes('geo')) {
+    return { min: 2.52, ideal: 2.68, max: 2.95 };
+  }
+  if (s.includes('cat')) {
+    return { min: 2.65, ideal: 2.82, max: 3.05 };
+  }
+  // Square / Wayfarer / Browline / Kids
+  return { min: 2.68, ideal: 2.84, max: 3.08 };
+}
 
-  const maxDim = 600;
+/**
+ * Finds enclosed interior clear-lens openings (components of bright neutral pixels strictly inside fgMask).
+ * Returns sorted [leftHole, rightHole] or null if fewer than 2 valid lens openings are enclosed.
+ */
+function detectEnclosedLensHoles(data, fgMask, w, h, fgMinX, fgMaxX, fgMinY, fgMaxY) {
+  const fgW = fgMaxX - fgMinX + 1;
+  const fgH = fgMaxY - fgMinY + 1;
+  const glassMask = new Uint8Array(w * h);
+
+  for (let y = fgMinY; y <= fgMaxY; y++) {
+    for (let x = fgMinX; x <= fgMaxX; x++) {
+      const idx = y * w + x;
+      if (!fgMask[idx]) continue;
+      const o = idx * 4;
+      const r = data[o];
+      const g = data[o + 1];
+      const b = data[o + 2];
+      const minC = Math.min(r, g, b);
+      const maxC = Math.max(r, g, b);
+      if (minC >= 232 && maxC - minC <= 18) {
+        glassMask[idx] = 1;
+      }
+    }
+  }
+
+  const visited = new Uint8Array(w * h);
+  const queue = new Int32Array(w * h);
+  const holes = [];
+  const minArea = Math.max(80, Math.round(fgW * fgH * 0.012));
+
+  for (let y = fgMinY; y <= fgMaxY; y++) {
+    for (let x = fgMinX; x <= fgMaxX; x++) {
+      const start = y * w + x;
+      if (!glassMask[start] || visited[start]) continue;
+
+      let qh = 0;
+      let qt = 0;
+      visited[start] = 1;
+      queue[qt++] = start;
+
+      let hMinX = x;
+      let hMaxX = x;
+      let hMinY = y;
+      let hMaxY = y;
+      let sumX = 0;
+      let sumY = 0;
+      const pixels = [];
+
+      while (qh < qt) {
+        const cur = queue[qh++];
+        const cx = cur % w;
+        const cy = (cur - cx) / w;
+        pixels.push(cur);
+        sumX += cx;
+        sumY += cy;
+        if (cx < hMinX) hMinX = cx;
+        if (cx > hMaxX) hMaxX = cx;
+        if (cy < hMinY) hMinY = cy;
+        if (cy > hMaxY) hMaxY = cy;
+
+        if (cx > fgMinX && glassMask[cur - 1] && !visited[cur - 1]) {
+          visited[cur - 1] = 1;
+          queue[qt++] = cur - 1;
+        }
+        if (cx < fgMaxX && glassMask[cur + 1] && !visited[cur + 1]) {
+          visited[cur + 1] = 1;
+          queue[qt++] = cur + 1;
+        }
+        if (cy > fgMinY && glassMask[cur - w] && !visited[cur - w]) {
+          visited[cur - w] = 1;
+          queue[qt++] = cur - w;
+        }
+        if (cy < fgMaxY && glassMask[cur + w] && !visited[cur + w]) {
+          visited[cur + w] = 1;
+          queue[qt++] = cur + w;
+        }
+      }
+
+      if (qt >= minArea) {
+        const hw = hMaxX - hMinX + 1;
+        const hh = hMaxY - hMinY + 1;
+        // Reject long thin temple-to-temple gaps (very wide or positioned far right in temple zone)
+        if (hw < fgW * 0.45 && hh >= fgH * 0.16 && hMinX < fgMinX + fgW * 0.68) {
+          holes.push({
+            area: qt,
+            minX: hMinX,
+            maxX: hMaxX,
+            minY: hMinY,
+            maxY: hMaxY,
+            w: hw,
+            h: hh,
+            cx: sumX / qt,
+            cy: sumY / qt,
+            pixels,
+          });
+        }
+      }
+    }
+  }
+
+  if (holes.length < 2) return null;
+
+  // Pick the best pair of horizontally separated, vertically aligned lens holes
+  holes.sort((a, b) => b.area - a.area);
+  const top = holes.slice(0, 5);
+  let bestPair = null;
+  let bestScore = -1;
+
+  for (let i = 0; i < top.length; i++) {
+    for (let j = i + 1; j < top.length; j++) {
+      const a = top[i].cx < top[j].cx ? top[i] : top[j];
+      const b = top[i].cx < top[j].cx ? top[j] : top[i];
+      if (b.minX <= a.maxX + 2) continue;
+      const gap = b.minX - a.maxX;
+      if (gap > fgW * 0.22) continue;
+      if (Math.abs(a.cy - b.cy) > fgH * 0.26) continue;
+      const heightRatio = Math.min(a.h, b.h) / Math.max(a.h, b.h);
+      if (heightRatio < 0.55) continue;
+      const score = (a.area + b.area) * heightRatio;
+      if (score > bestScore) {
+        bestScore = score;
+        bestPair = [a, b];
+      }
+    }
+  }
+
+  return bestPair;
+}
+
+/**
+ * Extracts a clean, 0° straight-on symmetrical white-background front elevation canvas
+ * directly from a 3/4 angled studio eyewear photograph:
+ *  - Isolates the closer unobstructed front lens half
+ *  - Trims protruding 3/4 interior nasal depth-walls so the mirrored bridge stays sleek & real
+ *  - Applies per-frame turntable de-tilt & true 3/4 horizontal de-foreshortening
+ */
+function extractSymmetricFrontCanvas(img, cacheUrl, styleKey = 'square') {
+  const cacheKey = `${cacheUrl}|${styleKey}|v3`;
+  if (frontCanvasCache.has(cacheKey)) return frontCanvasCache.get(cacheKey);
+
+  const maxDim = 840;
   const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
-  const w = Math.max(64, Math.round((img.naturalWidth || 600) * scale));
-  const h = Math.max(64, Math.round((img.naturalHeight || 600) * scale));
+  const w = Math.max(64, Math.round((img.naturalWidth || 840) * scale));
+  const h = Math.max(64, Math.round((img.naturalHeight || 840) * scale));
 
   const srcCanvas = document.createElement('canvas');
   srcCanvas.width = w;
@@ -126,7 +287,7 @@ function extractSymmetricFrontCanvas(img, cacheUrl) {
   const imgData = sctx.getImageData(0, 0, w, h);
   const data = imgData.data;
 
-  // 1. Exterior pure-white flood-fill (high threshold so crystal translucent frames stay sealed!)
+  // 1. Exterior pure-white flood-fill (high threshold so crystal translucent frames stay sealed)
   const bgMask = new Uint8Array(w * h);
   const queue = new Int32Array(w * h);
   let head = 0;
@@ -138,7 +299,7 @@ function extractSymmetricFrontCanvas(img, cacheUrl) {
     const b = data[o + 2];
     const minC = Math.min(r, g, b);
     const maxC = Math.max(r, g, b);
-    return minC >= 241 && maxC - minC <= 12;
+    return minC >= 242 && maxC - minC <= 12;
   };
 
   const enqueueBg = (x, y) => {
@@ -169,7 +330,7 @@ function extractSymmetricFrontCanvas(img, cacheUrl) {
     if (cy < h - 1) enqueueBg(cx, cy + 1);
   }
 
-  // 2. Keep ONLY the largest non-background connected component (drops "Unbreakables" / "2-5 Years" corner badges!)
+  // 2. Keep ONLY the largest non-background connected component (drops corner stickers/badges)
   const compId = new Int32Array(w * h);
   let bestComp = 0;
   let bestSize = 0;
@@ -209,12 +370,11 @@ function extractSymmetricFrontCanvas(img, cacheUrl) {
     nextComp++;
   }
 
-  if (!bestComp || bestSize < w * h * 0.015) {
-    frontCanvasCache.set(cacheUrl, null);
+  if (!bestComp || bestSize < w * h * 0.012) {
+    frontCanvasCache.set(cacheKey, null);
     return null;
   }
 
-  // Build clean foreground mask of main eyewear object only
   const fgMask = new Uint8Array(w * h);
   const colMinY = new Int32Array(w).fill(h);
   const colMaxY = new Int32Array(w).fill(-1);
@@ -241,18 +401,12 @@ function extractSymmetricFrontCanvas(img, cacheUrl) {
   const fgW = fgMaxX - fgMinX + 1;
   const fgH = fgMaxY - fgMinY + 1;
 
-  // 3. Detect whether the photo is ALREADY a symmetric 0° front view vs 3/4 angled studio photo
-  // In a 0° front view, the nasal bridge saddle is centered around fgMinX + 0.50 * fgW.
-  // In a 3/4 angled photo (temples extending right), the bridge saddle sits around fgMinX + 0.24..0.38 * fgW.
-  const searchL = Math.max(fgMinX + Math.round(fgW * 0.18), 1);
-  const searchR = Math.min(fgMinX + Math.round(fgW * 0.62), w - 2);
-
-  // Smooth colMaxY over a 5px window to ignore tiny nose-pad jags
+  // Smooth bottom silhouette profile
   const smoothBottom = new Float32Array(w);
   for (let x = fgMinX; x <= fgMaxX; x++) {
     let sum = 0;
     let cnt = 0;
-    for (let dx = -2; dx <= 2; dx++) {
+    for (let dx = -3; dx <= 3; dx++) {
       const nx = x + dx;
       if (nx >= fgMinX && nx <= fgMaxX && colMaxY[nx] >= 0) {
         sum += colMaxY[nx];
@@ -262,96 +416,197 @@ function extractSymmetricFrontCanvas(img, cacheUrl) {
     smoothBottom[x] = cnt ? sum / cnt : fgMinY;
   }
 
-  // Find the two deep bottom peaks (left lens bottom & right lens bottom)
-  // First find the deepest bottom overall (which is ALWAYS the closer right lens bottom!)
-  let deepRightX = fgMinX + Math.round(fgW * 0.45);
-  let deepRightY = -1;
-  for (let x = fgMinX + Math.round(fgW * 0.25); x <= fgMinX + Math.round(fgW * 0.72); x++) {
-    if (smoothBottom[x] > deepRightY) {
-      deepRightY = smoothBottom[x];
-      deepRightX = x;
-    }
-  }
+  // 3. Detect exact enclosed lens holes (works for full-rim acetate, crystal, gradient & metal wire frames!)
+  const holePair = detectEnclosedLensHoles(data, fgMask, w, h, fgMinX, fgMaxX, fgMinY, fgMaxY);
 
-  // Find the highest nose-bridge cutout (minimum smoothBottom) to the LEFT of deepRightX
   let xBridge = -1;
   let yBridgeBottom = h;
-  const bridgeMinX = Math.max(fgMinX + Math.round(fgW * 0.18), searchL);
-  const bridgeMaxX = Math.min(deepRightX - Math.round(fgW * 0.07), searchR);
-  for (let x = bridgeMinX; x <= bridgeMaxX; x++) {
-    if (colMaxY[x] >= 0 && smoothBottom[x] < yBridgeBottom) {
-      yBridgeBottom = smoothBottom[x];
-      xBridge = x;
+  let deepRightX = fgMinX + Math.round(fgW * 0.45);
+  let deepRightY = -1;
+  let xRightRim = -1;
+  let xRightCut = -1;
+  let rightHole = null;
+  let rightHoleMask = null;
+  let tRimEstimate = 8;
+  let measuredTilt = -0.042;
+
+  if (holePair) {
+    const [lHole, rHole] = holePair;
+    rightHole = rHole;
+    rightHoleMask = new Uint8Array(w * h);
+    for (let i = 0; i < rHole.pixels.length; i++) {
+      rightHoleMask[rHole.pixels[i]] = 1;
     }
-  }
 
-  if (xBridge < 0) {
-    frontCanvasCache.set(cacheUrl, null);
-    return null;
-  }
+    const holeRelBridge = ((lHole.maxX + rHole.minX) * 0.5 - fgMinX) / Math.max(1, fgW);
+    const holeWidthSym = Math.min(lHole.w, rHole.w) / Math.max(1, Math.max(lHole.w, rHole.w));
 
-  const relBridge = (xBridge - fgMinX) / Math.max(1, fgW);
+    // If ALREADY a straight-on 0° symmetric front view, keep intact cleanly
+    if (holeRelBridge >= 0.43 && holeRelBridge <= 0.57 && holeWidthSym >= 0.85) {
+      for (let i = 0; i < w * h; i++) {
+        if (!fgMask[i]) {
+          const o = i * 4;
+          data[o] = 255;
+          data[o + 1] = 255;
+          data[o + 2] = 255;
+          data[o + 3] = 255;
+        }
+      }
+      sctx.putImageData(imgData, 0, 0);
+      frontCanvasCache.set(cacheKey, srcCanvas);
+      return srcCanvas;
+    }
 
-  // If the bridge is centered (0.43..0.57), this image is ALREADY a clean 0° front view!
-  if (relBridge >= 0.43 && relBridge <= 0.57) {
-    // Strip any floating badges by whitening non-fgMask pixels and return cleanly
-    for (let i = 0; i < w * h; i++) {
-      if (!fgMask[i]) {
-        const o = i * 4;
-        data[o] = 255;
-        data[o + 1] = 255;
-        data[o + 2] = 255;
-        data[o + 3] = 255;
+    // Locate true bridge saddle strictly inside the gap between left & right lens holes
+    const gapL = Math.max(fgMinX + 4, lHole.maxX - Math.round(lHole.w * 0.04));
+    const gapR = Math.min(fgMaxX - 4, rHole.minX + Math.round(rHole.w * 0.04));
+    for (let x = gapL; x <= gapR; x++) {
+      if (colMaxY[x] >= 0 && smoothBottom[x] < yBridgeBottom) {
+        yBridgeBottom = smoothBottom[x];
+        xBridge = x;
       }
     }
-    sctx.putImageData(imgData, 0, 0);
-    frontCanvasCache.set(cacheUrl, srcCanvas);
-    return srcCanvas;
-  }
-
-  // 4. 3/4 Angled Studio Photo: Find exact outer edge of the viewer's right lens (xRightRim)
-  // Right lens stays deep down (near deepRightY) and jumps sharply UP when it exits into the thin right temple!
-  const rimExitThresholdY = yBridgeBottom + (deepRightY - yBridgeBottom) * 0.24;
-  let xRightRim = deepRightX;
-  for (let x = deepRightX; x <= Math.min(fgMaxX, xBridge + Math.round(fgW * 0.48)); x++) {
-    if (smoothBottom[x] < rimExitThresholdY) {
-      break;
+    if (xBridge < 0) {
+      xBridge = Math.round((lHole.maxX + rHole.minX) * 0.5);
+      yBridgeBottom = smoothBottom[xBridge] || rHole.minY + rHole.h * 0.35;
     }
-    xRightRim = x;
+
+    // Measure exact outer rim thickness & bottom rim thickness directly from rightHole
+    const midY = Math.round(rHole.minY + rHole.h * 0.56);
+    let holeRightEdgeAtMid = rHole.maxX;
+    while (holeRightEdgeAtMid > rHole.minX && !rightHoleMask[midY * w + holeRightEdgeAtMid]) {
+      holeRightEdgeAtMid--;
+    }
+    let outerEdgeX = holeRightEdgeAtMid;
+    const maxRimSearch = Math.min(fgMaxX, holeRightEdgeAtMid + Math.round(rHole.w * 0.25));
+    while (outerEdgeX < maxRimSearch && fgMask[midY * w + (outerEdgeX + 1)]) {
+      outerEdgeX++;
+    }
+    const tOuter = clamp(outerEdgeX - holeRightEdgeAtMid, 2, Math.round(rHole.w * 0.18));
+
+    const cx = Math.round(rHole.cx);
+    let holeBotAtCx = rHole.maxY;
+    while (holeBotAtCx > rHole.minY && !rightHoleMask[holeBotAtCx * w + cx]) holeBotAtCx--;
+    let outerBotY = holeBotAtCx;
+    while (outerBotY < fgMaxY && fgMask[(outerBotY + 1) * w + cx]) outerBotY++;
+    const tBottom = clamp(outerBotY - holeBotAtCx, 2, Math.round(rHole.h * 0.18));
+
+    tRimEstimate = Math.max(2, Math.round(tOuter * 0.55 + tBottom * 0.45));
+
+    // Exact outer right rim cut (keeps sleek front hinge endpiece, cleanly cuts off the long side temple!)
+    xRightRim = Math.min(fgMaxX, rHole.maxX + tOuter);
+    const hingeLug = Math.max(4, Math.min(Math.round(tOuter * 1.45), Math.round(rHole.w * 0.085)));
+    xRightCut = Math.min(fgMaxX, xRightRim + hingeLug);
+
+    deepRightX = cx;
+    deepRightY = outerBotY;
+
+    // Measure natural turntable slope directly from the right lens hole's bottom & top edges
+    const x1 = Math.round(rHole.minX + rHole.w * 0.22);
+    const x2 = Math.round(rHole.maxX - rHole.w * 0.18);
+    if (x2 > x1 + 10) {
+      let y1Top = rHole.maxY;
+      let y2Top = rHole.maxY;
+      let y1Bot = rHole.minY;
+      let y2Bot = rHole.minY;
+      for (let y = rHole.minY; y <= rHole.maxY; y++) {
+        if (rightHoleMask[y * w + x1]) {
+          if (y < y1Top) y1Top = y;
+          if (y > y1Bot) y1Bot = y;
+        }
+        if (rightHoleMask[y * w + x2]) {
+          if (y < y2Top) y2Top = y;
+          if (y > y2Bot) y2Bot = y;
+        }
+      }
+      const mid1 = (y1Top + y1Bot) * 0.5;
+      const mid2 = (y2Top + y2Bot) * 0.5;
+      const slope = (mid2 - mid1) / (x2 - x1);
+      // Counter-shear to level the turntable angle cleanly
+      measuredTilt = clamp(-slope * 0.85, -0.09, 0.025);
+    }
+  } else {
+    // Fallback for ultra-faint rimless frames where interior glass isn't fully sealed
+    for (let x = fgMinX + Math.round(fgW * 0.25); x <= fgMinX + Math.round(fgW * 0.72); x++) {
+      if (smoothBottom[x] > deepRightY) {
+        deepRightY = smoothBottom[x];
+        deepRightX = x;
+      }
+    }
+    const bridgeMinX = Math.max(fgMinX + Math.round(fgW * 0.18), 1);
+    const bridgeMaxX = Math.min(deepRightX - Math.round(fgW * 0.07), fgMinX + Math.round(fgW * 0.62));
+    for (let x = bridgeMinX; x <= bridgeMaxX; x++) {
+      if (colMaxY[x] >= 0 && smoothBottom[x] < yBridgeBottom) {
+        yBridgeBottom = smoothBottom[x];
+        xBridge = x;
+      }
+    }
+    if (xBridge < 0) {
+      frontCanvasCache.set(cacheKey, null);
+      return null;
+    }
+
+    const relBridge = (xBridge - fgMinX) / Math.max(1, fgW);
+    if (relBridge >= 0.43 && relBridge <= 0.57) {
+      for (let i = 0; i < w * h; i++) {
+        if (!fgMask[i]) {
+          const o = i * 4;
+          data[o] = 255;
+          data[o + 1] = 255;
+          data[o + 2] = 255;
+          data[o + 3] = 255;
+        }
+      }
+      sctx.putImageData(imgData, 0, 0);
+      frontCanvasCache.set(cacheKey, srcCanvas);
+      return srcCanvas;
+    }
+
+    const rimExitThresholdY = yBridgeBottom + (deepRightY - yBridgeBottom) * 0.24;
+    xRightRim = deepRightX;
+    for (let x = deepRightX; x <= Math.min(fgMaxX, xBridge + Math.round(fgW * 0.48)); x++) {
+      if (smoothBottom[x] < rimExitThresholdY) break;
+      xRightRim = x;
+    }
+    const lensSpan = xRightRim - xBridge;
+    if (lensSpan < fgW * 0.15 || lensSpan > fgW * 0.54) {
+      frontCanvasCache.set(cacheKey, null);
+      return null;
+    }
+    xRightCut = Math.min(fgMaxX, xRightRim + Math.max(4, Math.round(lensSpan * 0.06)));
   }
 
-  // Include a clean small hinge lug (~7% of lens width) without grabbing the long side temple arm
   const lensSpan = xRightRim - xBridge;
-  if (lensSpan < fgW * 0.16 || lensSpan > fgW * 0.52) {
-    frontCanvasCache.set(cacheUrl, null);
+  if (lensSpan < fgW * 0.14 || lensSpan > fgW * 0.56) {
+    frontCanvasCache.set(cacheKey, null);
     return null;
   }
-  const hingePad = Math.max(4, Math.round(lensSpan * 0.065));
-  const xRightCut = Math.min(fgMaxX, xRightRim + hingePad);
 
-  // 5. Isolate ONLY the connected front-rim half inside [xBridge, xRightCut], seeded from the
-  //    bottom of the right lens! This completely eliminates the floating back-temple arc above!
+  // 4. Isolate ONLY the connected front-rim half inside [xBridge, xRightCut]
+  //    scanning UP from inside the right lens to find the exact front brow top (blocking the floating back temple!)
   const keepMask = new Uint8Array(w * h);
   const seedX = Math.min(xRightRim - 2, Math.max(xBridge + 4, deepRightX));
   let seedY = colMaxY[seedX];
   while (seedY > fgMinY && !fgMask[seedY * w + seedX]) seedY--;
 
   if (seedY <= fgMinY) {
-    frontCanvasCache.set(cacheUrl, null);
+    frontCanvasCache.set(cacheKey, null);
     return null;
   }
 
-  // Find the exact outer top edge of the front brow rim across the right lens
-  // by scanning UP from the lens interior until the first exterior white gap (fgMask === 0).
-  // This naturally follows cat-eye wings and double-bridges while stopping STRICTLY below the floating back temple!
   let minBrowTop = seedY;
-  const scanStartX = Math.max(xBridge + 3, Math.round(xBridge + lensSpan * 0.12));
-  const scanEndX = Math.min(xRightRim - 2, Math.round(xRightRim - lensSpan * 0.04));
+  const scanStartX = rightHole
+    ? Math.max(xBridge + 2, rightHole.minX)
+    : Math.max(xBridge + 3, Math.round(xBridge + lensSpan * 0.12));
+  const scanEndX = rightHole
+    ? Math.min(xRightRim - 1, rightHole.maxX)
+    : Math.min(xRightRim - 2, Math.round(xRightRim - lensSpan * 0.04));
+
   for (let x = scanStartX; x <= scanEndX; x += 2) {
-    // Start inside the lens body near its bottom rim and scan upward until pure exterior white
-    let colStartY = colMaxY[x];
-    if (colStartY < yBridgeBottom) continue;
+    let colStartY = rightHole ? Math.round(rightHole.cy) : colMaxY[x];
+    if (!rightHole && colStartY < yBridgeBottom) continue;
     while (colStartY > fgMinY && !fgMask[colStartY * w + x]) colStartY--;
+    if (colStartY <= fgMinY) continue;
     let colTop = colStartY;
     for (let y = colStartY; y >= fgMinY; y--) {
       if (!fgMask[y * w + x]) {
@@ -359,12 +614,10 @@ function extractSymmetricFrontCanvas(img, cacheUrl) {
         break;
       }
     }
-    // Reject obvious outliers where a back-temple barely touched a single column
     if (colTop < minBrowTop && colTop > seedY - fgH * 0.72) {
       minBrowTop = colTop;
     }
   }
-  // Use a tight 4px margin above the true front brow top so floating back-temple arcs above the brow NEVER enter
   const maxAllowedTopY = Math.max(fgMinY, minBrowTop - 4);
 
   let kh = 0;
@@ -392,7 +645,7 @@ function extractSymmetricFrontCanvas(img, cacheUrl) {
     }
   }
 
-  // Compute tight vertical bounds of the extracted right half
+  // Tight vertical bounds of isolated right half
   let rMinY = h;
   let rMaxY = 0;
   for (let y = maxAllowedTopY; y <= fgMaxY; y++) {
@@ -406,14 +659,15 @@ function extractSymmetricFrontCanvas(img, cacheUrl) {
 
   const rawHalfW = xRightCut - xBridge + 1;
   const rawHalfH = rMaxY - rMinY + 1;
-  if (rawHalfW < 30 || rawHalfH < 24) {
-    frontCanvasCache.set(cacheUrl, null);
+  if (rawHalfW < 28 || rawHalfH < 24) {
+    frontCanvasCache.set(cacheKey, null);
     return null;
   }
 
-  // 6. Compose a clean isolated right-half canvas with white background, apply subtle
-  //    studio-turntable vertical de-tilt (-0.032) & horizontal de-foreshortening (1.06x),
-  //    then mirror symmetrically across the nose bridge centerline!
+  // 5. Build isolated right-half canvas AND cleanly shave protruding 3/4 interior nasal depth-wall!
+  //    In a 3/4 view, the inner side of the right lens shows the thick 3D depth-wall / nose-pad shelf
+  //    jutting rightward into the lens cavity. Trimming ONLY that interior overhang back to true front
+  //    rim thickness (`tRimEstimate`) makes the mirrored 0° front bridge look razor-sleek & authentic!
   const halfCanvas = document.createElement('canvas');
   halfCanvas.width = rawHalfW;
   halfCanvas.height = rawHalfH;
@@ -421,12 +675,81 @@ function extractSymmetricFrontCanvas(img, cacheUrl) {
   const halfImg = hctx.createImageData(rawHalfW, rawHalfH);
   const hd = halfImg.data;
 
+  // Precompute per-row nasal inner-wall shave threshold (only below the bridge bar)
+  const shaveLimitX = new Int32Array(rawHalfH).fill(-1);
+  const holeStartXPerRow = new Int32Array(rawHalfH).fill(-1);
+
+  if (rightHole && rightHoleMask) {
+    // Allow slightly thicker bridge-to-rim fillet near top of nose cutout, tapering to exact front rim thickness
+    const bridgeStartRow = Math.max(0, Math.round(yBridgeBottom - rMinY) + 2);
+    const maxNasalWall = Math.max(3, Math.round(tRimEstimate * 1.15));
+
+    for (let y = bridgeStartRow; y < rawHalfH; y++) {
+      const sy = rMinY + y;
+      if (sy > rightHole.maxY - Math.round(tRimEstimate * 0.5)) break;
+
+      // Find leftmost kept frame pixel on this row (outer edge of nasal keyhole cutout)
+      let xOuter = -1;
+      for (let x = 0; x < rawHalfW; x++) {
+        if (keepMask[sy * w + (xBridge + x)]) {
+          xOuter = x;
+          break;
+        }
+      }
+      if (xOuter < 0) continue;
+
+      // Find where the enclosed right lens glass starts on this row
+      let xHoleStart = -1;
+      const searchEnd = Math.min(rawHalfW - 1, Math.round(rightHole.cx - xBridge));
+      for (let x = xOuter + 1; x <= searchEnd; x++) {
+        if (rightHoleMask[sy * w + (xBridge + x)]) {
+          xHoleStart = x;
+          break;
+        }
+      }
+      if (xHoleStart < 0) continue;
+
+      // Smoothly transition from bridge fillet down to sleek front rim thickness over 10px
+      const rowsBelowBridge = y - bridgeStartRow;
+      const filletExtra = Math.round(Math.max(0, 1 - rowsBelowBridge / 10) * Math.max(2, tRimEstimate * 0.35));
+      const allowedWall = maxNasalWall + filletExtra;
+      const actualWall = xHoleStart - xOuter;
+
+      if (actualWall > allowedWall + 2) {
+        shaveLimitX[y] = xOuter + allowedWall;
+        holeStartXPerRow[y] = xHoleStart;
+      }
+    }
+  }
+
   for (let y = 0; y < rawHalfH; y++) {
     const sy = rMinY + y;
+    const shaveX = shaveLimitX[y];
+    const holeX = holeStartXPerRow[y];
+
     for (let x = 0; x < rawHalfW; x++) {
       const sx = xBridge + x;
       const dstO = (y * rawHalfW + x) * 4;
+
       if (keepMask[sy * w + sx]) {
+        // Trim protruding 3D inner nasal sidewall cleanly back to clear white lens interior
+        if (shaveX >= 0 && x > shaveX && x < holeX) {
+          // 1.5px anti-aliased feather right along the trimmed inner rim edge
+          if (x === shaveX + 1) {
+            const srcO = (sy * w + sx) * 4;
+            hd[dstO] = Math.round(data[srcO] * 0.45 + 255 * 0.55);
+            hd[dstO + 1] = Math.round(data[srcO + 1] * 0.45 + 255 * 0.55);
+            hd[dstO + 2] = Math.round(data[srcO + 2] * 0.45 + 255 * 0.55);
+            hd[dstO + 3] = 255;
+          } else {
+            hd[dstO] = 255;
+            hd[dstO + 1] = 255;
+            hd[dstO + 2] = 255;
+            hd[dstO + 3] = 255;
+          }
+          continue;
+        }
+
         const srcO = (sy * w + sx) * 4;
         hd[dstO] = data[srcO];
         hd[dstO + 1] = data[srcO + 1];
@@ -442,12 +765,22 @@ function extractSymmetricFrontCanvas(img, cacheUrl) {
   }
   hctx.putImageData(halfImg, 0, 0);
 
-  // Subtle horizontal stretch to undo ~18° 3/4 foreshortening + tiny upward counter-shear to level the turntable angle
-  const stretchX = 1.07;
-  const shearY = -0.042;
+  // 6. Compute true 3/4 horizontal de-foreshortening calibrated to authentic optical front aspect ratio
+  const rawSymAspect = (rawHalfW * 2) / Math.max(1, rawHalfH);
+  const aspectRange = getTargetAspectRange(styleKey);
+  // Natural 3/4 (~26–30°) de-foreshortening is ~1.18–1.28x horizontally
+  let stretchX = 1.2;
+  const projectedAspect = rawSymAspect * stretchX;
+  if (projectedAspect < aspectRange.min) {
+    stretchX = clamp(aspectRange.ideal / Math.max(0.5, rawSymAspect), 1.12, 1.38);
+  } else if (projectedAspect > aspectRange.max) {
+    stretchX = clamp(aspectRange.max / Math.max(0.5, rawSymAspect), 1.04, 1.28);
+  }
+
+  const shearY = measuredTilt;
   const outHalfW = Math.round(rawHalfW * stretchX);
-  const padX = 18;
-  const padY = 22;
+  const padX = 20;
+  const padY = 26;
   const outW = outHalfW * 2 + padX * 2;
   const outH = rawHalfH + padY * 2;
   const centerX = Math.floor(outW / 2);
@@ -458,31 +791,36 @@ function extractSymmetricFrontCanvas(img, cacheUrl) {
   const ctx = symCanvas.getContext('2d');
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, outW, outH);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
-  // Draw right half (bridge -> right hinge)
+  const shiftY = padY + Math.round(rawHalfW * Math.abs(shearY) * 0.55);
+
+  // Right half (bridge -> viewer-right hinge)
   ctx.save();
-  ctx.translate(centerX, padY + Math.round(rawHalfW * Math.abs(shearY) * 0.5));
+  ctx.translate(centerX, shiftY);
   ctx.transform(stretchX, shearY, 0, 1, 0, 0);
   ctx.drawImage(halfCanvas, 0, 0);
   ctx.restore();
 
-  // Draw exact horizontal mirror for left half (left hinge <- bridge)
+  // Exact horizontal mirror for left half (viewer-left hinge <- bridge)
   ctx.save();
-  ctx.translate(centerX, padY + Math.round(rawHalfW * Math.abs(shearY) * 0.5));
+  ctx.translate(centerX, shiftY);
   ctx.scale(-1, 1);
   ctx.transform(stretchX, shearY, 0, 1, 0, 0);
   ctx.drawImage(halfCanvas, 0, 0);
   ctx.restore();
 
-  frontCanvasCache.set(cacheUrl, symCanvas);
+  frontCanvasCache.set(cacheKey, symCanvas);
   return symCanvas;
 }
 
 /**
  * Converts a straight-on 0° white-background studio eyewear canvas/image into a tightly cropped,
- * halo-free transparent RGBA Canvas sprite.
- * When `isDefaultColor` is true (real product photo on its native finish), preserves 100% of
- * the authentic frame colors, translucent crystal acetate, gradients, and polarized sun lenses.
+ * halo-free transparent RGBA Canvas sprite with:
+ *  - White-matte de-fringing so frame edges melt cleanly onto human skin
+ *  - Preserved 3D studio bevel specular highlights across ALL finishes (even Matte Black!)
+ *  - Realistic subtle curved optical glass window reflection inside ONLY enclosed lens holes
  */
 function buildTransparentSprite(
   sourceEl,
@@ -499,7 +837,7 @@ function buildTransparentSprite(
   const imageData = sctx.getImageData(0, 0, w, h);
   const data = imageData.data;
 
-  // 1. Border flood-fill to cleanly identify exterior white studio background (never touches interior lens details)
+  // 1. Border flood-fill to cleanly identify exterior white studio background (never enters sealed lens holes)
   const bgMask = new Uint8Array(w * h);
   const queue = new Int32Array(w * h);
   let head = 0;
@@ -544,7 +882,7 @@ function buildTransparentSprite(
     if (cy < h - 1) enqueueIfWhite(cx, cy + 1);
   }
 
-  // 2. Measure frame dynamic luminance range + tight bounding box of the actual glasses
+  // 2. Measure frame dynamic luminance range + tight bounding box of the glasses
   let minX = w;
   let maxX = 0;
   let minY = h;
@@ -587,18 +925,19 @@ function buildTransparentSprite(
 
   const span = Math.max(0.18, Math.min(0.68, maxFrameLum - minLum));
   const target = hexToRgb01(colorHex);
+  const targetLum = 0.299 * target.r + 0.587 * target.g + 0.114 * target.b;
+  const isDarkTarget = targetLum < 0.22;
   const lensStyle = !isSun ? getLensPreviewStyle(lensPreview) : null;
   const boxW = Math.max(1, maxX - minX + 1);
   const boxH = Math.max(1, maxY - minY + 1);
 
-  // 2b. For symmetrical front-view sunglasses, run BFS from the two lens centers so polarized lenses
-  // keep their authentic dark/gradient tint and ONLY the outer frame rim recolors on non-default swatches!
+  // 2b. For sunglasses, protect polarized lens interiors via BFS from lens centers
   let sunLensMask = null;
   if (isSun) {
     sunLensMask = new Uint8Array(w * h);
     const seeds = [
-      { x: Math.round(minX + boxW * 0.27), y: Math.round(minY + boxH * 0.54) },
-      { x: Math.round(minX + boxW * 0.73), y: Math.round(minY + boxH * 0.54) },
+      { x: Math.round(minX + boxW * 0.27), y: Math.round(minY + boxH * 0.52) },
+      { x: Math.round(minX + boxW * 0.73), y: Math.round(minY + boxH * 0.52) },
     ];
     const rxPx = boxW * 0.21;
     const ryPx = boxH * 0.4;
@@ -664,16 +1003,18 @@ function buildTransparentSprite(
     }
   }
 
-  // 3. Apply crisp RGBA transparency + preserve authentic real-photo appearance (including crystal translucent rims!)
-  const clearLensLumCut = isRealPhoto ? 0.948 : 0.915;
+  // 3. Apply halo-free RGBA transparency, white-matte de-fringing, realistic 3D highlights & curved optical glass sheen
+  const clearLensLumCut = isRealPhoto ? 0.946 : 0.915;
+  let glassSumY = 0;
+  let glassCnt = 0;
 
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const p = y * w + x;
       const i = p * 4;
-      const r = data[i] / 255;
-      const g = data[i + 1] / 255;
-      const b = data[i + 2] / 255;
+      let r = data[i] / 255;
+      let g = data[i + 1] / 255;
+      let b = data[i + 2] / 255;
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
       const maxC = Math.max(r, g, b);
       const minC = Math.min(r, g, b);
@@ -687,61 +1028,90 @@ function buildTransparentSprite(
       if (!isSun) {
         const isClearGlass = lum >= clearLensLumCut && (!isRealPhoto || sat < 0.045);
         if (isClearGlass) {
+          glassSumY += y;
+          glassCnt++;
+          const nx = (x - minX) / boxW;
+          const ny = (y - minY) / boxH;
+          // Local horizontal coordinate inside whichever lens (left 0..0.5, right 0.5..1.0)
+          const lensU = nx < 0.5 ? nx * 2 : (nx - 0.5) * 2;
+
           if (lensStyle) {
-            const nx = (x - minX) / boxW;
-            const ny = (y - minY) / boxH;
-            const diag = Math.abs(((nx * 2) % 1) - 0.35 - ny * 0.45);
+            const diag = Math.abs(lensU - 0.36 - ny * 0.44);
             const sheen = Math.max(0, 1 - diag / 0.18) * lensStyle.sheenStrength;
             const grad = lensStyle.isDarkTint ? 0.88 + 0.22 * (1 - ny) : 1;
             data[i] = Math.min(255, Math.round(lensStyle.r * (1 - sheen) + lensStyle.sheenR * sheen));
-            data[i + 1] = Math.min(
-              255,
-              Math.round(lensStyle.g * (1 - sheen) + lensStyle.sheenG * sheen)
-            );
-            data[i + 2] = Math.min(
-              255,
-              Math.round(lensStyle.b * (1 - sheen) + lensStyle.sheenB * sheen)
-            );
-            data[i + 3] = Math.min(225, Math.round(lensStyle.arAlpha * grad + sheen * 65));
+            data[i + 1] = Math.min(255, Math.round(lensStyle.g * (1 - sheen) + lensStyle.sheenG * sheen));
+            data[i + 2] = Math.min(255, Math.round(lensStyle.b * (1 - sheen) + lensStyle.sheenB * sheen));
+            data[i + 3] = Math.min(225, Math.round(lensStyle.arAlpha * grad + sheen * 68));
           } else {
-            data[i] = 228;
-            data[i + 1] = 246;
-            data[i + 2] = 244;
-            data[i + 3] = 10;
+            // Subtle photorealistic anti-reflective curved glass window reflection (eyes stay 100% clear!)
+            const band1 = Math.max(0, 1 - Math.abs(lensU - 0.28 - ny * 0.52) / 0.16);
+            const band2 = Math.max(0, 1 - Math.abs(lensU - 0.58 - ny * 0.48) / 0.075);
+            const topEdgeGlint = Math.max(0, 1 - ny / 0.24) * 0.35;
+            const reflection = band1 * band1 * 0.62 + band2 * band2 * 0.36 + topEdgeGlint * 0.25;
+            // Subtle AR green/aqua optical reflection tint on pure white glass specular
+            data[i] = Math.min(255, Math.round(234 + reflection * 21));
+            data[i + 1] = Math.min(255, Math.round(248 + reflection * 7));
+            data[i + 2] = Math.min(255, Math.round(249 + reflection * 6));
+            data[i + 3] = Math.min(46, Math.round(6 + reflection * 34));
           }
           continue;
         }
 
-        // For real crystal/translucent acetate & metallic wire photos, compute smooth natural translucency
+        // Smooth edge opacity (preserves crystal translucent acetate & fine wire rims cleanly)
         let edgeAlpha;
         if (isRealPhoto) {
-          const darknessAlpha = 1 - smoothstep(0.76, clearLensLumCut, lum);
+          const darknessAlpha = 1 - smoothstep(0.74, clearLensLumCut, lum);
           const colorAlpha = Math.min(1, sat * 4.5);
           edgeAlpha = Math.min(1, Math.max(darknessAlpha, colorAlpha * 0.88));
-          // Slightly deepen translucent crystal edges against skin so light frames read crisply
-          if (isDefaultColor && lum > 0.72 && edgeAlpha > 0.18) {
-            data[i] = Math.round(data[i] * 0.92);
-            data[i + 1] = Math.round(data[i + 1] * 0.92);
-            data[i + 2] = Math.round(data[i + 2] * 0.92);
-          }
         } else {
           edgeAlpha = 1 - smoothstep(0.84, 0.915, lum);
         }
-        data[i + 3] = Math.round(edgeAlpha * 255);
 
-        const isHingeHighlight = !isRealPhoto && lum > 0.78 && sat < 0.12 && !isWire;
+        // Un-matte white studio background along anti-aliased border pixels -> ZERO chalky white halo on skin!
+        if (edgeAlpha > 0.04 && edgeAlpha < 0.97) {
+          const denom = Math.max(0.24, edgeAlpha);
+          r = clamp((r - (1 - edgeAlpha)) / denom, 0, 1);
+          g = clamp((g - (1 - edgeAlpha)) / denom, 0, 1);
+          b = clamp((b - (1 - edgeAlpha)) / denom, 0, 1);
+        }
 
-        if (!isDefaultColor && !isHingeHighlight && edgeAlpha > 0.08) {
-          const t = Math.max(0, Math.min(1, (lum - minLum) / span));
-          const shade = isRealPhoto ? 0.56 + 0.62 * t : 0.52 + 0.84 * t;
-          const specular = t > 0.86 ? (t - 0.86) * (isRealPhoto ? 0.9 : 1.5) : 0;
+        if (isDefaultColor) {
+          // Slightly deepen pale crystal rims against human skin so translucent frames read naturally
+          if (isRealPhoto && lum > 0.7 && edgeAlpha > 0.16) {
+            r *= 0.93;
+            g *= 0.93;
+            b *= 0.93;
+          }
+          data[i] = Math.round(r * 255);
+          data[i + 1] = Math.round(g * 255);
+          data[i + 2] = Math.round(b * 255);
+          data[i + 3] = Math.round(edgeAlpha * 255);
+        } else {
+          const isHingeHighlight = !isRealPhoto && lum > 0.78 && sat < 0.12 && !isWire;
+          if (!isHingeHighlight && edgeAlpha > 0.06) {
+            const t = clamp((lum - minLum) / span, 0, 1);
+            // Physically inspired 3D acetate/metal shading: rich core + crisp studio bevel highlight
+            const diffuse = isDarkTarget ? 0.48 + 0.95 * t : 0.46 + 0.84 * t;
+            const specCurve = Math.pow(smoothstep(0.56, 0.98, t), 1.65);
+            const specular = specCurve * (isDarkTarget ? 0.34 : 0.42);
 
-          data[i] = Math.round(Math.min(1, target.r * shade + specular) * 255);
-          data[i + 1] = Math.round(Math.min(1, target.g * shade + specular) * 255);
-          data[i + 2] = Math.round(Math.min(1, target.b * shade + specular) * 255);
-          // Boost alpha slightly on recolored pale crystal frames so Midnight Navy / Tortoise looks rich & uniform
-          if (isRealPhoto && edgeAlpha > 0.14) {
-            data[i + 3] = Math.round(Math.min(1, Math.pow(edgeAlpha, 0.72)) * 255);
+            // Subtle upper-brow directional studio light gradient for authentic 3D depth
+            const ny = (y - minY) / boxH;
+            const topLight = (1 - ny) * 0.045;
+
+            data[i] = Math.round(clamp(target.r * diffuse + specular * 0.96 + topLight, 0, 1) * 255);
+            data[i + 1] = Math.round(clamp(target.g * diffuse + specular * 0.98 + topLight, 0, 1) * 255);
+            data[i + 2] = Math.round(clamp(target.b * diffuse + specular * 1.0 + topLight, 0, 1) * 255);
+            // Boost alpha slightly on recolored pale crystal frames so Midnight Navy / Tortoise looks solid & crisp
+            data[i + 3] = Math.round(
+              (isRealPhoto && edgeAlpha > 0.14 ? Math.min(1, Math.pow(edgeAlpha, 0.74)) : edgeAlpha) * 255
+            );
+          } else {
+            data[i] = Math.round(r * 255);
+            data[i + 1] = Math.round(g * 255);
+            data[i + 2] = Math.round(b * 255);
+            data[i + 3] = Math.round(edgeAlpha * 255);
           }
         }
       } else {
@@ -750,22 +1120,32 @@ function buildTransparentSprite(
           continue;
         }
         if (sunLensMask && sunLensMask[p]) {
-          // Natural semi-translucent polarized sunglass tint (~84% opacity so eyes subtly show through)
-          data[i + 3] = 216;
+          glassSumY += y;
+          glassCnt++;
+          data[i + 3] = 214;
           continue;
         }
         const edgeAlpha = 1 - smoothstep(0.84, 0.945, lum);
+        if (edgeAlpha > 0.04 && edgeAlpha < 0.97) {
+          const denom = Math.max(0.24, edgeAlpha);
+          r = clamp((r - (1 - edgeAlpha)) / denom, 0, 1);
+          g = clamp((g - (1 - edgeAlpha)) / denom, 0, 1);
+          b = clamp((b - (1 - edgeAlpha)) / denom, 0, 1);
+        }
         data[i + 3] = Math.round(edgeAlpha * 255);
 
         const isSilverPin = lum > 0.68 && sat < 0.14;
-        if (!isDefaultColor && !isSilverPin && edgeAlpha > 0.1) {
-          const t = Math.max(0, Math.min(1, (lum - minLum) / span));
-          const shade = 0.55 + 0.82 * t;
-          const specular = t > 0.76 ? (t - 0.76) * 1.45 : 0;
-
-          data[i] = Math.round(Math.min(1, target.r * shade + specular) * 255);
-          data[i + 1] = Math.round(Math.min(1, target.g * shade + specular) * 255);
-          data[i + 2] = Math.round(Math.min(1, target.b * shade + specular) * 255);
+        if (!isDefaultColor && !isSilverPin && edgeAlpha > 0.08) {
+          const t = clamp((lum - minLum) / span, 0, 1);
+          const diffuse = 0.48 + 0.88 * t;
+          const specular = Math.pow(smoothstep(0.58, 0.98, t), 1.6) * 0.4;
+          data[i] = Math.round(clamp(target.r * diffuse + specular, 0, 1) * 255);
+          data[i + 1] = Math.round(clamp(target.g * diffuse + specular, 0, 1) * 255);
+          data[i + 2] = Math.round(clamp(target.b * diffuse + specular, 0, 1) * 255);
+        } else {
+          data[i] = Math.round(r * 255);
+          data[i + 1] = Math.round(g * 255);
+          data[i + 2] = Math.round(b * 255);
         }
       }
     }
@@ -773,7 +1153,7 @@ function buildTransparentSprite(
 
   sctx.putImageData(imageData, 0, 0);
 
-  // 4. Tightly crop to actual glasses bounding box (+2px padding) so face scaling is 100% mathematically exact!
+  // 4. Tightly crop to actual glasses bounding box (+2px padding) so face scaling is mathematically exact
   const pad = 2;
   const cx0 = Math.max(0, minX - pad);
   const cy0 = Math.max(0, minY - pad);
@@ -785,7 +1165,16 @@ function buildTransparentSprite(
   cropped.height = ch;
   cropped.getContext('2d').drawImage(srcCanvas, cx0, cy0, cw, ch, 0, 0, cw, ch);
 
-  return { canvas: cropped, width: cw, height: ch, aspect: cw / Math.max(1, ch) };
+  const lensCenterYNorm =
+    glassCnt > 30 ? clamp((glassSumY / glassCnt - cy0) / Math.max(1, ch), 0.38, 0.56) : 0.47;
+
+  return {
+    canvas: cropped,
+    width: cw,
+    height: ch,
+    aspect: cw / Math.max(1, ch),
+    lensCenterYNorm,
+  };
 }
 
 function getSpriteMeta(frame, variant = null, lensPreview = 'none') {
@@ -800,15 +1189,15 @@ function getSpriteMeta(frame, variant = null, lensPreview = 'none') {
       .includes('polarized');
   const isWire = styleKey === 'round' || styleKey === 'aviator' || styleKey === 'rimless';
   const isDefaultSwatch = !variant || Boolean(variant.is_default);
-  // On real product photos + default swatch, keep 100% authentic photo colors/gradients/crystal rim!
   const isDefaultColor = isRealProductPhoto && isDefaultSwatch;
   const normalizedLens = isSun ? 'none' : lensPreview || 'none';
-  const key = `${assetUrl}|${colorHex}|${isDefaultColor ? 'orig' : 'tint'}|${isWire ? 'w' : 'f'}|${isSun ? 's' : 'o'}|${normalizedLens}`;
+  const key = `v3|${assetUrl}|${styleKey}|${colorHex}|${isDefaultColor ? 'orig' : 'tint'}|${isWire ? 'w' : 'f'}|${isSun ? 's' : 'o'}|${normalizedLens}`;
 
   return {
     assetUrl,
     fallbackUrl,
     isRealProductPhoto,
+    styleKey,
     colorHex,
     colorName,
     isSun,
@@ -833,7 +1222,7 @@ export async function preloadEyewearSprite(frame, variant = null, lensPreview = 
   if (meta.isRealProductPhoto) {
     try {
       const rawImg = await loadBaseImage(meta.assetUrl);
-      const extracted = extractSymmetricFrontCanvas(rawImg, meta.assetUrl);
+      const extracted = extractSymmetricFrontCanvas(rawImg, meta.assetUrl, meta.styleKey);
       if (extracted) {
         sourceEl = extracted;
         usedRealPhoto = true;
@@ -884,7 +1273,13 @@ export function smoothFacePose(prev, next) {
     ...next,
     bridgeX: lerp(prev.bridgeX, next.bridgeX),
     bridgeY: lerp(prev.bridgeY, next.bridgeY),
+    midEyesY: lerp(prev.midEyesY ?? prev.bridgeY, next.midEyesY ?? next.bridgeY),
+    eyebrowBottomY: lerp(
+      prev.eyebrowBottomY ?? prev.bridgeY,
+      next.eyebrowBottomY ?? next.bridgeY
+    ),
     eyeDist: lerp(prev.eyeDist, next.eyeDist),
+    outerSpanPx: lerp(prev.outerSpanPx ?? prev.eyeDist, next.outerSpanPx ?? next.eyeDist),
     faceWidthPx: lerp(prev.faceWidthPx, next.faceWidthPx),
     rollRad: lerp(prev.rollRad, next.rollRad),
     yawRatio: lerp(prev.yawRatio, next.yawRatio),
@@ -895,7 +1290,7 @@ export function smoothFacePose(prev, next) {
 }
 
 /**
- * Extracts accurate 3D anatomical pose from MediaPipe's 468-point Face Landmarker output.
+ * Extracts accurate 3D anatomical pose (eyes, lower eyebrows, nose bridge, temples) from MediaPipe's 468-point Face Landmarker.
  */
 export function computeFacePose(landmarks, width, height, mirrored = true) {
   if (!landmarks || landmarks.length < 455) return null;
@@ -933,6 +1328,10 @@ export function computeFacePose(landmarks, width, height, mirrored = true) {
   const forehead = pt(10);
   const chin = pt(152);
 
+  // Lower eyebrow margin landmarks (left: 55, 65, 52; right: 285, 295, 282) for accurate browbar seating
+  const browPts = [55, 65, 52, 285, 295, 282].map(pt);
+  const eyebrowBottomY = browPts.reduce((acc, p) => acc + p.y, 0) / browPts.length;
+
   const templeA = pt(127);
   const templeB = pt(356);
   const leftEar = templeA.x < templeB.x ? templeA : templeB;
@@ -948,28 +1347,27 @@ export function computeFacePose(landmarks, width, height, mirrored = true) {
 
   const midEyesX = (pLeft.x + pRight.x) / 2;
   const midEyesY = (pLeft.y + pRight.y) / 2;
-  const yawRatio = Math.max(
-    -0.85,
-    Math.min(0.85, (noseBridge.x - midEyesX) / Math.max(1, interPupilPx * 0.48))
-  );
+  const yawRatio = clamp((noseBridge.x - midEyesX) / Math.max(1, interPupilPx * 0.48), -0.85, 0.85);
 
   const faceHeightPx = Math.max(1, Math.hypot(chin.x - forehead.x, chin.y - forehead.y));
   const noseRel = (noseTip.y - midEyesY) / faceHeightPx;
-  const pitchRatio = Math.max(-0.45, Math.min(0.45, (noseRel - 0.19) * 2.4));
+  const pitchRatio = clamp((noseRel - 0.19) * 2.4, -0.45, 0.45);
 
-  // Center eyewear accurately over the eyes & nasal bridge saddle
-  const bridgeX = midEyesX * 0.68 + noseBridge.x * 0.32;
-  const bridgeY = midEyesY * 0.72 + noseBridge.y * 0.28;
+  // Center eyewear horizontally over eyes + nose bridge
+  const bridgeX = midEyesX * 0.65 + noseBridge.x * 0.35;
+  const bridgeY = midEyesY * 0.78 + noseBridge.y * 0.22;
 
-  // Estimate PD (mm) relative to anatomical bizygomatic face width
   const estPdMm =
-    faceWidthPx > 24 ? Math.min(70, Math.max(55, (interPupilPx / faceWidthPx) * 134)) : 63;
+    faceWidthPx > 24 ? clamp((interPupilPx / faceWidthPx) * 134, 55, 70) : 63;
   const fitTier = estPdMm < 60 ? 'Narrow' : estPdMm > 65.5 ? 'Wide' : 'Medium';
 
   return {
     bridgeX,
     bridgeY,
+    midEyesY,
+    eyebrowBottomY,
     eyeDist: Math.max(outerSpanPx, interPupilPx * 1.48),
+    outerSpanPx,
     interPupilPx,
     faceWidthPx,
     estPdMm: Number(estPdMm.toFixed(1)),
@@ -986,8 +1384,38 @@ export function computeFacePose(landmarks, width, height, mirrored = true) {
 }
 
 /**
+ * Samples ambient skin brightness around the nose bridge / eye zone so the overlaid glasses
+ * harmonize naturally with dim webcams or bright outdoor selfies.
+ */
+function sampleFaceAmbientBrightness(ctx, x, y, spanPx) {
+  try {
+    const r = Math.max(6, Math.round(spanPx * 0.25));
+    const sx = Math.max(0, Math.round(x - r));
+    const sy = Math.max(0, Math.round(y - r * 0.4));
+    const sw = Math.min(ctx.canvas.width - sx, r * 2);
+    const sh = Math.min(ctx.canvas.height - sy, Math.max(6, Math.round(r * 1.2)));
+    if (sw < 4 || sh < 4) return 1.0;
+
+    const img = ctx.getImageData(sx, sy, sw, sh).data;
+    let sum = 0;
+    let cnt = 0;
+    const step = Math.max(4, Math.floor((sw * sh) / 36)) * 4;
+    for (let i = 0; i < img.length; i += step) {
+      sum += (0.299 * img[i] + 0.587 * img[i + 1] + 0.114 * img[i + 2]) / 255;
+      cnt++;
+    }
+    if (!cnt) return 1.0;
+    const avgLum = sum / cnt;
+    return clamp(0.86 + (avgLum - 0.52) * 0.34, 0.82, 1.08);
+  } catch {
+    return 1.0;
+  }
+}
+
+/**
  * Composites the photorealistic transparent studio eyewear sprite onto the face canvas
- * with 3D head-pose rotation, yaw perspective scaling, dynamic ear temples, and natural skin shadow.
+ * with anatomical sizing, eyebrow-aware vertical seating, face-adaptive exposure, warm-skin
+ * contact shadows, and head-turn temple arms.
  */
 export function drawTrackedEyewear(ctx, pose, frame, options = {}) {
   if (!pose || !frame) return;
@@ -1007,65 +1435,111 @@ export function drawTrackedEyewear(ctx, pose, frame, options = {}) {
 
   const frameColor = variant?.color_hex || frame.tryon_color_hex || '#191C1F';
   const yaw = pose.yawRatio || 0;
-  const yawCos = Math.max(0.72, 1 - Math.abs(yaw) * 0.32);
+  const yawCos = Math.max(0.74, 1 - Math.abs(yaw) * 0.3);
 
-  // Proportion eyewear width naturally to actual temple-to-temple face width
-  const drawW = pose.faceWidthPx * 1.03 * scaleAdjust * yawCos;
+  // Subtle physical width calibration from frame_width_mm (e.g. Kids 126mm vs Wide 144mm)
+  const frameWidthMm = Number(frame?.frame_width_mm || 138);
+  const mmFactor = clamp(frameWidthMm / 139, 0.92, 1.04);
+
+  // Natural optical fit: spans ~90-94% of bizygomatic temple width (never protruding wildly past head)
+  const baseFaceSpan = pose.outerSpanPx
+    ? Math.min(pose.faceWidthPx * 0.94, Math.max(pose.outerSpanPx * 1.44, pose.faceWidthPx * 0.89))
+    : pose.faceWidthPx * 0.92;
+
+  const drawW = baseFaceSpan * mmFactor * scaleAdjust * yawCos;
   const drawH = (drawW / yawCos) / sprite.aspect;
 
+  const eyeCenterY = pose.midEyesY ?? pose.bridgeY;
   const originX = pose.bridgeX;
-  const originY = pose.bridgeY + verticalOffsetPx + (pose.pitchRatio || 0) * drawH * 0.08;
+  const originY = eyeCenterY + verticalOffsetPx + (pose.pitchRatio || 0) * drawH * 0.08;
 
-  // 1. Dynamic 3D Temple Arms projecting back toward MediaPipe ear landmarks on head turns
-  const cosR = Math.cos(pose.rollRad);
-  const sinR = Math.sin(pose.rollRad);
-  const toScreen = (lx, ly) => ({
-    x: originX + lx * cosR - ly * sinR,
-    y: originY + lx * sinR + ly * cosR,
-  });
+  // Seat optical lens center cleanly over pupils (~42% from top edge), keeping top browbar just below eyebrows
+  const lensRatio = sprite.lensCenterYNorm ?? 0.46;
+  let drawTopY = -drawH * Math.max(0.39, Math.min(0.45, lensRatio - 0.03));
 
-  const leftHinge = toScreen(-drawW * 0.47, -drawH * 0.2);
-  const rightHinge = toScreen(drawW * 0.47, -drawH * 0.2);
-  const armThick = Math.max(2.0, drawW * 0.02);
+  if (pose.eyebrowBottomY != null) {
+    const browRelY = pose.eyebrowBottomY - eyeCenterY;
+    // Allow browbar to gently kiss the lower eyebrow edge, never riding high over the forehead
+    const minTopY = browRelY - drawH * 0.035;
+    if (drawTopY < minTopY) {
+      drawTopY = drawTopY * 0.3 + minTopY * 0.7;
+    }
+  }
 
-  const drawTemple = (hinge, earPt, vis) => {
-    if (!earPt || vis <= 0.12) return;
-    ctx.save();
-    ctx.globalAlpha = vis;
-    ctx.strokeStyle = shadeHex(frameColor, 0.72);
-    ctx.lineWidth = armThick;
-    ctx.lineCap = 'round';
-    ctx.shadowColor = 'rgba(0,0,0,0.24)';
-    ctx.shadowBlur = 4;
-    ctx.shadowOffsetY = 2;
-    ctx.beginPath();
-    ctx.moveTo(hinge.x, hinge.y);
-    ctx.quadraticCurveTo(
-      (hinge.x + earPt.x) * 0.5,
-      (hinge.y + earPt.y) * 0.5 - drawH * 0.06,
-      earPt.x,
-      earPt.y
-    );
-    ctx.stroke();
-    ctx.restore();
-  };
+  // 1. Dynamic 3D Temple Arms — ONLY drawn smoothly behind hinges when head turns (zero awkward sticks on 0° selfies!)
+  if (Math.abs(yaw) > 0.09) {
+    const cosR = Math.cos(pose.rollRad);
+    const sinR = Math.sin(pose.rollRad);
+    const toScreen = (lx, ly) => ({
+      x: originX + lx * cosR - ly * sinR,
+      y: originY + lx * sinR + ly * cosR,
+    });
 
-  const leftVis = Math.max(0, Math.min(0.88, 0.32 + yaw * 1.1));
-  const rightVis = Math.max(0, Math.min(0.88, 0.32 - yaw * 1.1));
-  drawTemple(leftHinge, pose.leftEar, leftVis);
-  drawTemple(rightHinge, pose.rightEar, rightVis);
+    const hingeYRel = drawTopY + drawH * 0.24;
+    const leftHinge = toScreen(-drawW * 0.48, hingeYRel);
+    const rightHinge = toScreen(drawW * 0.48, hingeYRel);
+    const armThick = Math.max(1.8, drawW * 0.018);
 
-  // 2. Photorealistic Transparent Glasses Sprite + Natural Cheek/Nose Contact Shadow
+    const drawTemple = (hinge, earPt, vis) => {
+      if (!earPt || vis <= 0.14) return;
+      ctx.save();
+      ctx.globalAlpha = vis;
+      ctx.strokeStyle = shadeHex(frameColor, 0.74);
+      ctx.lineWidth = armThick;
+      ctx.lineCap = 'round';
+      ctx.shadowColor = 'rgba(32, 16, 10, 0.24)';
+      ctx.shadowBlur = 4;
+      ctx.shadowOffsetY = 2;
+      ctx.beginPath();
+      ctx.moveTo(hinge.x, hinge.y);
+      ctx.quadraticCurveTo(
+        (hinge.x + earPt.x) * 0.5,
+        (hinge.y + earPt.y) * 0.5 - drawH * 0.05,
+        earPt.x,
+        earPt.y
+      );
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    const leftVis = clamp((yaw - 0.07) * 1.4, 0, 0.86);
+    const rightVis = clamp((-yaw - 0.07) * 1.4, 0, 0.86);
+    drawTemple(leftHinge, pose.leftEar, leftVis);
+    drawTemple(rightHinge, pose.rightEar, rightVis);
+  }
+
+  // 2. Ambient face lighting match + Two-Pass Natural Warm-Skin Contact Shadow & Crisp Frame Composite
+  const ambientBrightness = sampleFaceAmbientBrightness(ctx, originX, originY, pose.interPupilPx || drawW * 0.4);
+
   ctx.save();
   ctx.translate(originX, originY);
   ctx.rotate(pose.rollRad);
-  ctx.shadowColor = 'rgba(12, 16, 22, 0.30)';
-  ctx.shadowBlur = Math.max(5, drawW * 0.036);
-  ctx.shadowOffsetY = Math.max(2.5, drawH * 0.048);
-  ctx.shadowOffsetX = -yaw * 4;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
-  // Offset vertical center slightly upward (~4% drawH) so optical centers align directly over pupils
-  ctx.drawImage(sprite.canvas, -drawW / 2, -drawH * 0.46, drawW, drawH);
+  // Pass A: Soft warm-brown ambient occlusion shadow cast subtly below rims & nose bridge onto cheeks/skin
+  ctx.save();
+  ctx.globalAlpha = 0.22;
+  ctx.shadowColor = 'rgba(36, 16, 8, 0.55)';
+  ctx.shadowBlur = Math.max(5, drawW * 0.036);
+  ctx.shadowOffsetY = Math.max(3, drawH * 0.068);
+  ctx.shadowOffsetX = -yaw * 3.5;
+  ctx.drawImage(sprite.canvas, -drawW / 2, drawTopY + drawH * 0.015, drawW, drawH);
+  ctx.restore();
+
+  // Pass B: Crisp photorealistic eyewear sprite with tight nasal contact shadow & face-matched exposure
+  ctx.save();
+  if (typeof ctx.filter === 'string') {
+    ctx.filter = `brightness(${ambientBrightness.toFixed(2)})`;
+  }
+  ctx.shadowColor = 'rgba(28, 12, 6, 0.26)';
+  ctx.shadowBlur = Math.max(2.5, drawW * 0.014);
+  ctx.shadowOffsetY = Math.max(1.5, drawH * 0.028);
+  ctx.shadowOffsetX = -yaw * 1.5;
+  ctx.drawImage(sprite.canvas, -drawW / 2, drawTopY, drawW, drawH);
+  ctx.filter = 'none';
+  ctx.restore();
+
   ctx.restore();
 
   // 3. Optional Landmark HUD

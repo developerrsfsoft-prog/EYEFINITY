@@ -721,7 +721,7 @@ export default function VirtualTryOnPage() {
     e.target.value = '';
     if (!file) return;
     try {
-      const prepared = await preparePortraitForTryOn(file, 640, 0.86);
+      const prepared = await preparePortraitForTryOn(file, 960, 0.88);
       await runPhotoTryOn(prepared.canvas, phoneSessionToken ? 'phone' : 'custom');
       if (phoneSessionToken) {
         await syncPhotoToPairedDesktop(prepared.getDataUrl());
